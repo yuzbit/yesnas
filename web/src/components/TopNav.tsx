@@ -1,6 +1,6 @@
 import { useCan, type Need } from '../api/access'
 import { Tidy } from '../api/place'
-import { Fragment, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { account, signOut } from '../api/auth'
 import { home } from '../api/files'
 import { host } from '../api/live'
@@ -57,12 +57,19 @@ function useLinks(): Link[] {
 /** Which item is current */
 function useCurrent(route: Route) {
   const tab = useQueryParam('tab')
+  // going from one embedded app to another keeps the route, so follow the address to light the right one
+  const [hash, setHash] = useState(window.location.hash)
+  useEffect(() => {
+    const on = () => setHash(window.location.hash)
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
   // Users, background tasks, logs and settings are all under "System"
   const inSystem = route === 'tasks' || route === 'logs'
   const at = inSystem ? 'nas' : route
   const group = inSystem ? 'system' : route !== 'nas' ? undefined : !tab || STORAGE.includes(tab) ? 'storage' : ['users', 'engine'].includes(tab) ? 'system' : tab
   if (route === 'app') {
-    const id = window.location.hash.replace(/^#\/?app\//, '').split(/[/?]/)[0]
+    const id = hash.replace(/^#\/?app\//, '').split(/[/?]/)[0]
     return (l: Link) => l.app === id
   }
   return (l: Link) => l.route === at && l.tab === group

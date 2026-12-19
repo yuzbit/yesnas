@@ -70,7 +70,7 @@ function Rows<T>({
 /** Unfilled items and more settings, collapsed into one row and expanded on click */
 function Chip({ children, onClick, on }: { children: ReactNode; onClick: () => void; on?: boolean }) {
   return (
-    <button type="button" onClick={onClick} className="flex h-8 items-center gap-1.5 rounded-md bg-tint/[0.05] px-3 text-[13px] text-ink-2 transition-colors hover:bg-white/10 hover:text-ink">
+    <button type="button" onClick={onClick} className="flex h-8 items-center gap-1.5 rounded-md bg-tint/[0.05] px-3 text-[13px] text-ink-2 transition-colors hover:bg-tint/[0.1] hover:text-ink">
       <Icon d={on === undefined ? ICON.plus : ICON.chevron} size={13} stroke={2} className={cn(on && 'rotate-180')} />
       {children}
     </button>

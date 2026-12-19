@@ -167,7 +167,7 @@ export default {
   'System usage': '系统占用',
   'System monitor': '系统监控',
   '{0} items left': '剩余 {0} 项',
-  "Copied, except {skipped} files that couldn't be read": '已复制，有 {skipped} 个文件读不了，没有复制',
+  "Copied, except {0} files that couldn't be read": '已复制，有 {0} 个文件读不了，没有复制',
   'Downloading {0} items': '开始下载 {0} 项',
   Downloading: '开始下载',
   'As a ZIP': '打包为 ZIP',

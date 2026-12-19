@@ -9,7 +9,7 @@ import { t } from '../lib/i18n'
 const TONE: Record<ToastTone, { icon: string; color: string; bar: string }> = {
   ok: { icon: ICON.okCircle, color: 'text-ok', bar: 'bg-ok' },
   info: { icon: ICON.info, color: 'text-accent', bar: 'bg-accent' },
-  warn: { icon: ICON.alert, color: 'text-yellow-400', bar: 'bg-yellow-400' },
+  warn: { icon: ICON.alert, color: 'text-warn', bar: 'bg-warn' },
   bad: { icon: ICON.x, color: 'text-red-400', bar: 'bg-bad' },
 }
 

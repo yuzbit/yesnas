@@ -89,6 +89,7 @@ export default {
   'One a day at 03:00, kept for 30 days. Recovers files deleted by mistake or encrypted by ransomware': '每天 03:00 一次，保留 30 天。可找回误删或被勒索软件加密的文件',
   'Automatic snapshots': '自动快照',
   'Manual snapshot {0}': '手动快照 {0}',
+  'Automatic snapshot {0}': '自动快照 {0}',
   'Before restore {0}': '还原前 {0}',
   '{0} missing@drives': '缺少 {0} 块',
   'Missing drive': '缺失的硬盘',

@@ -32,6 +32,8 @@ export const snapName = (x: Snap) => defaultName(x.auto ? x.name.replace(/\d\d-\
 export function defaultName(name: string) {
   const manual = /^Manual snapshot (\d+)$/.exec(name)
   if (manual) return t`Manual snapshot ${manual[1]}`
+  const auto = /^Automatic snapshot of (.+)$/.exec(name)
+  if (auto) return t`Automatic snapshot ${auto[1]}`
   const before = /^Before restore (.+)$/.exec(name)
   if (before) return t`Before restore ${before[1]}`
   return name

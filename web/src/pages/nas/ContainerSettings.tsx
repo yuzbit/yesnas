@@ -288,7 +288,7 @@ function Registries({ s, save, apply }: Props) {
               key={u}
               type="button"
               onClick={() => (void test(u), void put([...on, u], s.off))}
-              className="rounded-md bg-tint/[0.06] px-2.5 py-1 font-mono text-xs text-ink-2 transition-colors hover:bg-white/10 hover:text-ink"
+              className="rounded-md bg-tint/[0.06] px-2.5 py-1 font-mono text-xs text-ink-2 transition-colors hover:bg-tint/[0.1] hover:text-ink"
             >
               + {u.replace(/^https?:\/\//, '')}
             </button>
