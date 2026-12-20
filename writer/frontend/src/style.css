@@ -190,3 +190,16 @@ button:disabled { cursor: default; }
 .alert .hint { text-align: left; margin-top: 14px; font-size: 12.5px; }
 .alert .btns { margin-top: 16px; gap: 12px; }
 .alert .pill { border-radius: 10px; height: 40px; }
+
+/* loading: soft shimmering bars where the text will be, and a small spinner in the button */
+.shim { display: inline-block; height: 15px; border-radius: 5px; vertical-align: middle;
+  background: linear-gradient(90deg, var(--card) 0%, var(--line) 50%, var(--card) 100%); background-size: 200% 100%;
+  animation: shim 1.2s ease-in-out infinite; }
+.shim.small { height: 11px; }
+@keyframes shim { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.spin { display: inline-block; width: 15px; height: 15px; border-radius: 50%; vertical-align: middle;
+  border: 2px solid currentColor; border-right-color: transparent; opacity: .55; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+.pill:has(.spin.abs) { position: relative; }
+.hide { visibility: hidden; }
+.spin.abs { position: absolute; left: 50%; top: 50%; margin: -7.5px 0 0 -7.5px; }

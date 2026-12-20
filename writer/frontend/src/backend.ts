@@ -7,11 +7,14 @@ export interface Latest { version: string; build: number; name: string; size: nu
 export interface Source { name: string; size: number; official: boolean; version: string; download: boolean }
 export interface Drive { id: string; name: string; size: number; bus: string; tooSmall: boolean }
 export interface Update { version: string; url: string }
+/** What is known about the newest image: the one known so far, whether it is being fetched, why the last fetch failed. */
+export interface LatestState { latest: Latest | null; loading: boolean; error: string }
 export interface Written { seconds: number; ejected: boolean }
 export interface Progress { phase: 'check' | 'download' | 'hash' | 'write' | 'verify' | 'eject'; done: number; total: number; rate: number }
 
 export interface Backend {
-  latest(): Promise<Latest>
+  latest(): Promise<LatestState>
+  refreshLatest(): Promise<void>
   download(): Promise<Source>
   chooseFile(title: string): Promise<Source | null>
   clearSource(): Promise<void>
@@ -19,12 +22,13 @@ export interface Backend {
   write(id: string): Promise<Written>
   cancel(): Promise<void>
   checkUpdate(version: string, lang: string): Promise<Update | null>
-  onLatest(f: (l: Latest) => void): () => void
+  onLatest(f: (s: LatestState) => void): () => void
   onProgress(f: (p: Progress) => void): () => void
 }
 
 const real: Backend = {
-  latest: () => Go.Latest() as Promise<Latest>,
+  latest: () => Go.Latest() as Promise<LatestState>,
+  refreshLatest: () => Go.RefreshLatest(),
   download: () => Go.Download() as Promise<Source>,
   chooseFile: (title) => Go.ChooseFile(title) as Promise<Source | null>,
   clearSource: () => Go.ClearSource(),
@@ -51,8 +55,15 @@ function simulated(): Backend {
         if (done >= total) { clearInterval(id); ok() }
       }, 100)
     })
+  let onLatest: ((s: LatestState) => void) | null = null
+  let tries = 0
+  const answer = () => onLatest?.(location.search.includes('offline') && tries++ < 1
+    ? { latest: null, loading: false, error: 'offline' }
+    : { latest: { version: '0.7.1', build: 7001, name: 'yesnas-ubuntu-amd64-usb.img', size }, loading: false, error: '' })
   return {
-    latest: async () => ({ version: '0.7.1', build: 7001, name: 'yesnas-ubuntu-amd64-usb.img', size }),
+    // ?slow shows the loading state for 3 s, ?offline the failure
+    latest: async () => ({ latest: null, loading: true, error: '' }),
+    refreshLatest: async () => { setTimeout(answer, 1500) },
     download: async () => {
       await run('download', size, 120e6)
       return { name: 'yesnas-ubuntu-amd64-usb.img', size, official: true, version: '0.7.1', download: true }
@@ -77,7 +88,7 @@ function simulated(): Backend {
     },
     cancel: async () => { stop = true },
     checkUpdate: async () => null,
-    onLatest: () => () => {},
+    onLatest: (f) => { onLatest = f; setTimeout(answer, location.search.includes('slow') ? 3000 : 600); return () => { onLatest = null } },
     onProgress: (f) => {
       listeners.push(f)
       return () => { listeners = listeners.filter((x) => x !== f) }

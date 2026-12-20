@@ -14,6 +14,8 @@ export function Download():Promise<main.Source>;
 
 export function Drives():Promise<Array<main.Drive>>;
 
-export function Latest():Promise<main.Latest>;
+export function Latest():Promise<main.LatestState>;
+
+export function RefreshLatest():Promise<void>;
 
 export function Write(arg1:string):Promise<main.Written>;

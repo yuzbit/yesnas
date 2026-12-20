@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { BrowserOpenURL } from '../wailsjs/runtime/runtime'
-import { backend, type Drive, type Latest, type Progress, type Source, type Update } from './backend'
+import { backend, type Drive, type Latest, type LatestState, type Progress, type Source, type Update } from './backend'
 import { errText, fill, t } from './i18n'
 import * as I from './icons'
 
@@ -25,6 +25,7 @@ function seconds(n: number) {
 export default function App() {
   const [latest, setLatest] = useState<Latest | null>(null)
   const [latestErr, setLatestErr] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
   const [src, setSrc] = useState<Source | null>(null)
   const [srcErr, setSrcErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false) // downloading or checking the source
@@ -45,13 +46,23 @@ export default function App() {
 
   useEffect(() => backend.onProgress(setP), [])
 
+  // The newest image never holds up the window: Go answers at once with what it knows (saved from the last start,
+  // or nothing yet) and sends each answer from the release center as an event.
+  const showLatest = useCallback((s: LatestState) => {
+    setLatest(s.latest)
+    setLoading(s.loading)
+    setLatestErr(s.error || null)
+  }, [])
+  useEffect(() => {
+    const off = backend.onLatest(showLatest)
+    backend.latest().then(showLatest, () => {})
+    return off
+  }, [showLatest])
   const loadLatest = useCallback(() => {
     setLatestErr(null)
-    backend.latest().then(setLatest, (e) => setLatestErr(String(e)))
+    setLoading(true)
+    backend.refreshLatest()
   }, [])
-  useEffect(loadLatest, [loadLatest])
-  // a fresher answer from the release center replaces the one shown from the last start
-  useEffect(() => backend.onLatest((l) => { setLatest(l); setLatestErr(null) }), [])
 
   // keep the drive list current while on the main screen; drives appear and vanish as they are plugged in
   useEffect(() => {
@@ -145,7 +156,7 @@ export default function App() {
   else
     view = (
       <Home
-        latest={latest} latestErr={latestErr} src={src} srcErr={srcErr} busy={busy} p={p} drive={drive}
+        latest={latest} latestErr={latestErr} loading={loading} src={src} srcErr={srcErr} busy={busy} p={p} drive={drive}
         onDownload={download} onChoose={choose} onCancel={() => backend.cancel()} onChange={change}
         onRetry={loadLatest} onPick={openPicker} onWrite={() => setSheet('confirm')}
       />
@@ -278,7 +289,7 @@ function Col(props: { state: '' | 'cur' | 'done'; icon: ReactNode; extra?: React
 }
 
 function Home(props: {
-  latest: Latest | null; latestErr: string | null; src: Source | null; srcErr: string | null; busy: boolean
+  latest: Latest | null; latestErr: string | null; loading: boolean; src: Source | null; srcErr: string | null; busy: boolean
   p: Progress | null; drive: Drive | null
   onDownload(): void; onChoose(): void; onCancel(): void; onChange(): void; onRetry(): void; onPick(): void; onWrite(): void
 }) {
@@ -305,16 +316,31 @@ function Home(props: {
       </Col>
     )
   } else {
-    const err = props.srcErr ?? props.latestErr
+    // a saved image stays usable when the release center can't be reached; only with nothing known is it an error
+    const latestErr = latest ? null : props.latestErr
+    const err = props.srcErr ?? latestErr
+    const waiting = !latest && !latestErr && props.loading
     c1 = (
       <Col state="cur" icon={I.sys} label={t.system}>
-        <div className="val">{latest ? `YesNAS ${latest.version}` : 'YesNAS'}</div>
-        {err ? <div className="cap bad">{errText(err)}</div> : <div className="cap">{latest ? size(latest.size) : ' '}</div>}
+        {waiting ? (
+          <>
+            <div className="val"><span className="shim" style={{ width: 118 }} /></div>
+            <div className="cap"><span className="shim small" style={{ width: 58 }} /></div>
+          </>
+        ) : (
+          <>
+            <div className="val">{latest ? `YesNAS ${latest.version}` : 'YesNAS'}</div>
+            {err ? <div className="cap bad">{errText(err)}</div> : <div className="cap">{latest ? size(latest.size) : ' '}</div>}
+          </>
+        )}
         <div className="act">
-          {props.latestErr ? (
-            <button className="pill" onClick={props.onRetry}>{t.retry}</button>
+          {err ? (
+            <button className="pill" onClick={latestErr && !props.srcErr ? props.onRetry : props.onDownload}>{t.retry}</button>
           ) : (
-            <button className="pill" disabled={!latest} onClick={props.onDownload}>{t.download}</button>
+            <button className="pill" disabled={!latest} onClick={props.onDownload}>
+              {/* the label stays (hidden) under the spinner so the button keeps its width */}
+              {waiting ? <><span className="hide">{t.download}</span><span className="spin abs" /></> : t.download}
+            </button>
           )}
           <button className="txt" onClick={props.onChoose}>{t.orFile}</button>
         </div>

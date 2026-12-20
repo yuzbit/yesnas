@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -106,7 +107,16 @@ func (s Signed) verify(app string) (Manifest, error) {
 	return m, nil
 }
 
-var client = &http.Client{Timeout: 0}
+// client has no overall timeout (an image takes minutes); connecting gives up after 8 seconds, so an unreachable
+// server is reported quickly, and a download that stops receiving is ended by stall.
+var client = &http.Client{Transport: &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	DialContext:           (&net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	TLSHandshakeTimeout:   8 * time.Second,
+	ResponseHeaderTimeout: 15 * time.Second,
+	IdleConnTimeout:       90 * time.Second,
+	ForceAttemptHTTP2:     true,
+}}
 
 // Latest asks for the newest stable image of a platform. Only the platform is sent, nothing about this computer.
 func Latest(ctx context.Context, platform string) (*Release, error) {
@@ -267,6 +277,21 @@ func (r *Release) fetch(ctx context.Context, part string, progress Progress) err
 			return err
 		}
 	}
+	// a connection that stops sending is given up after stall, so the progress never freezes for good
+	outer := ctx
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	idle := time.AfterFunc(stall, cancel)
+	defer idle.Stop()
+	stalled := func(err error) error {
+		if outer.Err() != nil {
+			return outer.Err()
+		}
+		if ctx.Err() != nil {
+			return ErrOffline
+		}
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.File.URL, nil)
 	if err != nil {
 		return err
@@ -276,10 +301,7 @@ func (r *Release) fetch(ctx context.Context, part string, progress Progress) err
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return ErrOffline
+		return stalled(ErrOffline)
 	}
 	defer res.Body.Close()
 	switch {
@@ -298,12 +320,10 @@ func (r *Release) fetch(ctx context.Context, part string, progress Progress) err
 		return err
 	}
 	w := &counter{w: io.MultiWriter(f, h), done: have, total: r.File.Size, progress: progress}
-	n, err := io.Copy(w, io.LimitReader(res.Body, r.File.Size-have+1))
+	body := &resetReader{r: res.Body, t: idle}
+	n, err := io.Copy(w, io.LimitReader(body, r.File.Size-have+1))
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return ErrDownload
+		return stalled(ErrDownload)
 	}
 	if have+n != r.File.Size || hex.EncodeToString(h.Sum(nil)) != r.File.SHA256 {
 		_ = f.Truncate(0)
@@ -399,4 +419,21 @@ func Saved(platform string) (*Release, error) {
 		return nil, err
 	}
 	return pick(m, platform, s)
+}
+
+// stall is how long a download may go without receiving anything.
+var stall = 30 * time.Second
+
+// resetReader pushes the stall timer back each time data arrives.
+type resetReader struct {
+	r io.Reader
+	t *time.Timer
+}
+
+func (r *resetReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.t.Reset(stall)
+	}
+	return n, err
 }

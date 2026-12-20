@@ -47,7 +47,7 @@ const zh: Dict = {
   otherDrive: '换一个 U 盘',
   failTitle: '写入未完成',
   err: {
-    offline: '无法连接发布中心',
+    offline: '无法连接服务器',
     bad_signature: '下载内容未通过验证',
     not_found: '还没有发布镜像',
     download: '下载中断了',

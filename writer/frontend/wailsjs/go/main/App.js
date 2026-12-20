@@ -30,6 +30,10 @@ export function Latest() {
   return window['go']['main']['App']['Latest']();
 }
 
+export function RefreshLatest() {
+  return window['go']['main']['App']['RefreshLatest']();
+}
+
 export function Write(arg1) {
   return window['go']['main']['App']['Write'](arg1);
 }

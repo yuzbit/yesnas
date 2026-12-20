@@ -45,7 +45,7 @@ const en = {
   otherDrive: 'Another drive',
   failTitle: "Couldn't write",
   err: {
-    offline: "Can't reach the release center",
+    offline: "Can't connect to the server",
     bad_signature: "The download couldn't be verified",
     not_found: 'No image has been published',
     download: 'The download was interrupted',

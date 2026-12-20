@@ -30,7 +30,8 @@ type App struct {
 	working bool
 	hello   sync.Once
 
-	fresh chan struct{} // closed when the startup check for the latest image is done
+	loading bool   // the release center is being asked for the latest image
+	failed  string // why the last ask failed, "" if it didn't
 }
 
 // Source is the image that will be written.
@@ -76,21 +77,53 @@ func (a *App) startup(ctx context.Context) {
 	a.prefetch()
 }
 
-// prefetch asks the release center for the latest image as soon as the app starts, so the network round trip
-// overlaps with the window opening. A newer answer than the one shown reaches the page as the "latest" event.
+// LatestState is what the page knows about the newest image: the one known so far (from this start or saved from
+// the last one), whether the release center is being asked right now, and why the last ask failed.
+type LatestState struct {
+	Latest  *Latest `json:"latest"`
+	Loading bool    `json:"loading"`
+	Error   string  `json:"error"`
+}
+
+func (a *App) state() LatestState {
+	st := LatestState{Loading: a.loading, Error: a.failed}
+	if a.rel != nil {
+		st.Latest = latestOf(a.rel)
+	}
+	return st
+}
+
+// prefetch shows the image saved from the last start, then asks the release center in the background as soon as
+// the app starts, so the network never holds up the window. Each answer reaches the page as the "latest" event.
 func (a *App) prefetch() {
-	a.fresh = make(chan struct{})
-	go func() {
-		defer close(a.fresh)
-		r, err := release.Latest(a.ctx, release.Image)
-		if err != nil {
-			log.Printf("latest: %v", err)
-			return
-		}
-		a.mu.Lock()
-		a.rel = r
+	if saved, err := release.Saved(release.Image); err == nil {
+		a.rel = saved
+	}
+	a.RefreshLatest()
+}
+
+// RefreshLatest asks the release center again in the background (the Retry button); it returns at once.
+func (a *App) RefreshLatest() {
+	a.mu.Lock()
+	if a.loading {
 		a.mu.Unlock()
-		runtime.EventsEmit(a.ctx, "latest", latestOf(r))
+		return
+	}
+	a.loading, a.failed = true, ""
+	a.mu.Unlock()
+	runtime.EventsEmit(a.ctx, "latest", a.Latest())
+	go func() {
+		r, err := release.Latest(a.ctx, release.Image)
+		a.mu.Lock()
+		a.loading = false
+		if err != nil {
+			a.failed = code("latest", err).Error()
+		} else {
+			a.rel = r
+		}
+		st := a.state()
+		a.mu.Unlock()
+		runtime.EventsEmit(a.ctx, "latest", st)
 	}()
 }
 
@@ -163,40 +196,11 @@ func (a *App) reporter(phase string) func(done, total int64) {
 	}
 }
 
-// Latest answers at once with the newest image already known: from this start's check, or else the one saved
-// from the last start (the fresh answer then follows as the "latest" event). With neither it waits for the check.
-func (a *App) Latest() (*Latest, error) {
+// Latest answers at once with what is known now; it never waits for the network.
+func (a *App) Latest() LatestState {
 	a.mu.Lock()
-	r := a.rel
-	a.mu.Unlock()
-	if r == nil {
-		if saved, err := release.Saved(release.Image); err == nil {
-			a.mu.Lock()
-			if a.rel == nil {
-				a.rel = saved
-			}
-			r = a.rel
-			a.mu.Unlock()
-		}
-	}
-	if r == nil {
-		<-a.fresh
-		a.mu.Lock()
-		r = a.rel
-		a.mu.Unlock()
-	}
-	if r == nil {
-		// the startup check failed (offline?): ask again, which is also what Retry does
-		fresh, err := release.Latest(a.ctx, release.Image)
-		if err != nil {
-			return nil, code("latest", err)
-		}
-		a.mu.Lock()
-		a.rel = fresh
-		a.mu.Unlock()
-		r = fresh
-	}
-	return latestOf(r), nil
+	defer a.mu.Unlock()
+	return a.state()
 }
 
 // Update is a newer YesNAS Writer, for the link next to the version number.
@@ -226,12 +230,7 @@ func (a *App) Download() (*Source, error) {
 	r := a.rel
 	a.mu.Unlock()
 	if r == nil {
-		if _, err := a.Latest(); err != nil {
-			return nil, err
-		}
-		a.mu.Lock()
-		r = a.rel
-		a.mu.Unlock()
+		return nil, release.ErrOffline // the button is off until an image is known
 	}
 	ctx, end, err := a.begin()
 	if err != nil {
@@ -275,14 +274,38 @@ func (a *App) ChooseFile(title string) (*Source, error) {
 		return nil, code("hash", err)
 	}
 	s := &Source{Name: filepath.Base(path), Size: fi.Size(), path: path, sha256: sum}
-	for _, p := range []string{release.Image, release.ISO} {
-		if r, err := release.Latest(ctx, p); err == nil && r.File.SHA256 == sum && r.File.Size == fi.Size() {
-			s.Official, s.Version = true, r.Version
-			break
-		}
-	}
+	s.Official, s.Version = a.official(ctx, sum, fi.Size())
 	a.setSource(s)
 	return s, nil
+}
+
+// official says whether a file is a published YesNAS image. It compares with the image already known first, then
+// asks the release center for both platforms at once, waiting at most 5 seconds; without an answer it says no.
+func (a *App) official(ctx context.Context, sum string, size int64) (bool, string) {
+	a.mu.Lock()
+	r := a.rel
+	a.mu.Unlock()
+	if r != nil && r.File.SHA256 == sum && r.File.Size == size {
+		return true, r.Version
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	found := make(chan string, 2)
+	for _, p := range []string{release.Image, release.ISO} {
+		go func(p string) {
+			if r, err := release.Latest(ctx, p); err == nil && r.File.SHA256 == sum && r.File.Size == size {
+				found <- r.Version
+			} else {
+				found <- ""
+			}
+		}(p)
+	}
+	for i := 0; i < 2; i++ {
+		if v := <-found; v != "" {
+			return true, v
+		}
+	}
+	return false, ""
 }
 
 func (a *App) setSource(s *Source) {
