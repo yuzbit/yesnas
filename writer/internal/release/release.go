@@ -1,0 +1,346 @@
+// Package release finds the latest YesNAS image in the release center (up.yuzbit.com), downloads it into a local cache
+// and checks it. It follows the same rules as yesnas/internal/update: the release notes must carry a valid ed25519 signature
+// before anything in them is used, and a file only counts when its size and sha256 match the signed notes.
+package release
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const App = "yesnas"
+
+// Self is this app's own ID at the release center, used to look for a newer YesNAS Writer.
+const Self = "yesnas-writer"
+
+// Desktop is the platform name Writer is published under: one universal build for Intel and Apple silicon Macs.
+const Desktop = "macos"
+
+// Image is the platform written to USB drives; ISO is the image for virtual machines, only used to recognize local files.
+const (
+	Image = "usb-amd64"
+	ISO   = "iso-amd64"
+)
+
+// The release center's address and signing public key; the same key YesNAS itself trusts.
+var (
+	server    = "https://up.yuzbit.com"
+	publicKey = "Q78fRO50Ei63pOnjixkw1XsEx3rEa5EaR6/afNyfh70="
+	key       = mustKey(publicKey)
+)
+
+func mustKey(s string) ed25519.PublicKey {
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(b) != ed25519.PublicKeySize {
+		panic("bad release key")
+	}
+	return b
+}
+
+// Error codes the UI translates.
+var (
+	ErrOffline      = errors.New("offline")
+	ErrBadSignature = errors.New("bad_signature")
+	ErrNotFound     = errors.New("not_found")
+	ErrDownload     = errors.New("download")
+	ErrChecksum     = errors.New("checksum")
+)
+
+// Signed is what the release center returns: the original release notes and their signature.
+type Signed struct {
+	Manifest  string `json:"manifest"`
+	Signature string `json:"signature"`
+	KeyID     string `json:"keyId"`
+}
+
+type Manifest struct {
+	App         string `json:"app"`
+	Channel     string `json:"channel"`
+	Version     string `json:"version"`
+	Build       int64  `json:"build"`
+	PublishedAt string `json:"publishedAt"`
+	Files       []File `json:"files"`
+}
+
+type File struct {
+	Platform string `json:"platform"`
+	Name     string `json:"name"`
+	URL      string `json:"url"`
+	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256"`
+}
+
+// Release is one verified image: the version it belongs to and the file to download.
+type Release struct {
+	Version string `json:"version"`
+	Build   int64  `json:"build"`
+	File    File   `json:"file"`
+	signed  Signed
+}
+
+// Verify checks the signature, then parses the release notes. If the signature is wrong the content is not looked at.
+func (s Signed) Verify() (Manifest, error) { return s.verify(App) }
+
+func (s Signed) verify(app string) (Manifest, error) {
+	var m Manifest
+	sig, err := base64.StdEncoding.DecodeString(s.Signature)
+	if err != nil || !ed25519.Verify(key, []byte(s.Manifest), sig) {
+		return m, ErrBadSignature
+	}
+	if err := json.Unmarshal([]byte(s.Manifest), &m); err != nil || m.App != app {
+		return m, ErrBadSignature
+	}
+	return m, nil
+}
+
+var client = &http.Client{Timeout: 0}
+
+// Latest asks for the newest stable image of a platform. Only the platform is sent, nothing about this computer.
+func Latest(ctx context.Context, platform string) (*Release, error) {
+	return latest(ctx, App, platform)
+}
+
+// Update looks for a YesNAS Writer newer than build. It returns nil when this copy is the newest
+// (or Writer has no release yet). The download link must be on dl.yuzbit.com over https.
+func Update(ctx context.Context, build int64) (*Release, error) {
+	r, err := latest(ctx, Self, Desktop)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if r.Build <= build || !strings.HasPrefix(r.File.URL, "https://dl.yuzbit.com/") {
+		return nil, nil
+	}
+	return r, nil
+}
+
+// BuildOf turns a version like 1.2.3 into its build number, 1002003, the way YesNAS numbers its builds.
+func BuildOf(version string) int64 {
+	var a, b, c int64
+	if n, _ := fmt.Sscanf(version, "%d.%d.%d", &a, &b, &c); n != 3 {
+		return 0
+	}
+	return a*1000000 + b*1000 + c
+}
+
+func latest(ctx context.Context, app, platform string) (*Release, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server+"/v1/"+app+"/stable?"+url.Values{"platform": {platform}}.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, ErrOffline
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, ErrNotFound
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%w: status %d", ErrOffline, res.StatusCode)
+	}
+	var s Signed
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&s); err != nil {
+		return nil, ErrBadSignature
+	}
+	m, err := s.verify(app)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range m.Files {
+		if f.Platform == platform && f.URL != "" && f.Size > 0 && len(f.SHA256) == 64 && safeName(f.Name) {
+			f.SHA256 = strings.ToLower(f.SHA256)
+			return &Release{Version: m.Version, Build: m.Build, File: f, signed: s}, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+// safeName accepts a plain file name, so the name from the notes can't point outside the cache.
+func safeName(n string) bool {
+	return n != "" && n == filepath.Base(n) && n != "." && n != ".." && !strings.ContainsAny(n, `/\`)
+}
+
+// Progress reports bytes done out of total.
+type Progress func(done, total int64)
+
+// CacheDir is where downloaded images are kept, one folder per build.
+func CacheDir() (string, error) {
+	d, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(d, "YesNAS Writer"), nil
+}
+
+// Path is where this release's image is stored in the cache.
+func (r *Release) Path() (string, error) {
+	d, err := CacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(d, fmt.Sprintf("%s-%d", r.Version, r.Build), r.File.Name), nil
+}
+
+// Download makes sure the image is in the cache and matches its checksum, resuming a partial download.
+// A file already in the cache is checked again rather than trusted.
+func (r *Release) Download(ctx context.Context, check, fetch Progress) (string, error) {
+	path, err := r.Path()
+	if err != nil {
+		return "", err
+	}
+	if fi, err := os.Stat(path); err == nil && fi.Size() == r.File.Size {
+		sum, err := HashFile(ctx, path, check)
+		if err != nil {
+			return "", err
+		}
+		if sum == r.File.SHA256 {
+			return path, nil
+		}
+		_ = os.Remove(path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	part := path + ".part"
+	if err := r.fetch(ctx, part, fetch); err != nil {
+		return "", err
+	}
+	if err := os.Rename(part, path); err != nil {
+		return "", err
+	}
+	if b, err := json.Marshal(r.signed); err == nil {
+		_ = os.WriteFile(filepath.Join(filepath.Dir(path), "release.json"), b, 0o644)
+	}
+	return path, nil
+}
+
+func (r *Release) fetch(ctx context.Context, part string, progress Progress) error {
+	f, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	have, _ := f.Seek(0, io.SeekEnd)
+	if have > r.File.Size {
+		have = 0
+	}
+	h := sha256.New()
+	if have > 0 {
+		// hash what is already there, then continue from its end
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if _, err := io.CopyN(h, f, have); err != nil {
+			return err
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.File.URL, nil)
+	if err != nil {
+		return err
+	}
+	if have > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return ErrOffline
+	}
+	defer res.Body.Close()
+	switch {
+	case have > 0 && res.StatusCode == http.StatusPartialContent:
+	case res.StatusCode == http.StatusOK:
+		// the server sent the whole file: start over
+		have = 0
+		h.Reset()
+	default:
+		return fmt.Errorf("%w: status %d", ErrDownload, res.StatusCode)
+	}
+	if err := f.Truncate(have); err != nil {
+		return err
+	}
+	if _, err := f.Seek(have, io.SeekStart); err != nil {
+		return err
+	}
+	w := &counter{w: io.MultiWriter(f, h), done: have, total: r.File.Size, progress: progress}
+	n, err := io.Copy(w, io.LimitReader(res.Body, r.File.Size-have+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return ErrDownload
+	}
+	if have+n != r.File.Size || hex.EncodeToString(h.Sum(nil)) != r.File.SHA256 {
+		_ = f.Truncate(0)
+		return ErrChecksum
+	}
+	return f.Sync()
+}
+
+// HashFile returns the sha256 of a file as lowercase hex.
+func HashFile(ctx context.Context, path string, progress Progress) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	w := &counter{w: h, total: fi.Size(), progress: progress}
+	if _, err := io.Copy(w, &ctxReader{ctx: ctx, r: f}); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+type counter struct {
+	w           io.Writer
+	done, total int64
+	progress    Progress
+	last        time.Time
+}
+
+func (c *counter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.done += int64(n)
+	if c.progress != nil && (time.Since(c.last) > 100*time.Millisecond || c.done == c.total) {
+		c.last = time.Now()
+		c.progress(c.done, c.total)
+	}
+	return n, err
+}
+
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c *ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}

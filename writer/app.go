@@ -1,0 +1,347 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"yesnas/writer/internal/disk"
+	"yesnas/writer/internal/flash"
+	"yesnas/writer/internal/release"
+)
+
+// App is what the window talks to. Paths never come from the page: the source is either the verified download
+// or a file the user picked in the system dialog, and drives are named by the id from the last list.
+type App struct {
+	ctx context.Context
+
+	mu      sync.Mutex
+	rel     *release.Release
+	src     *Source
+	drives  []disk.Drive
+	cancel  context.CancelFunc
+	working bool
+}
+
+// Source is the image that will be written.
+type Source struct {
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	Official bool   `json:"official"` // matches a file published by the release center
+	Version  string `json:"version"`
+	Download bool   `json:"download"` // came from the release center rather than a local file
+	path     string
+	sha256   string
+}
+
+// Latest is the newest image in the release center.
+type Latest struct {
+	Version string `json:"version"`
+	Build   int64  `json:"build"`
+	Name    string `json:"name"`
+	Size    int64  `json:"size"`
+}
+
+// Drive is a drive as the page shows it.
+type Drive struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Size     int64  `json:"size"`
+	Bus      string `json:"bus"`
+	TooSmall bool   `json:"tooSmall"`
+}
+
+// Progress is sent to the page as the "progress" event.
+type Progress struct {
+	Phase string  `json:"phase"` // check, download, hash, write, verify, eject
+	Done  int64   `json:"done"`
+	Total int64   `json:"total"`
+	Rate  float64 `json:"rate"` // bytes per second
+}
+
+func NewApp() *App { return &App{} }
+
+func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+
+// codes are the errors the page knows how to explain; anything else is shown as a general failure.
+var codes = []error{
+	release.ErrOffline, release.ErrBadSignature, release.ErrNotFound, release.ErrDownload, release.ErrChecksum,
+	disk.ErrUnsupported, disk.ErrGone, disk.ErrChanged, disk.ErrBusy,
+	flash.ErrAuth, flash.ErrTooSmall, flash.ErrSourceChanged, flash.ErrVerify,
+	context.Canceled,
+}
+
+// code turns an error into the short code sent to the page, logging the details.
+func code(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	log.Printf("%s: %v", op, err)
+	for _, c := range codes {
+		if errors.Is(err, c) {
+			if c == context.Canceled {
+				return errors.New("cancelled")
+			}
+			return c
+		}
+	}
+	return errors.New("failed")
+}
+
+// begin starts a long task that Cancel can stop; only one runs at a time.
+func (a *App) begin() (context.Context, func(), error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.working {
+		return nil, nil, errors.New("busy")
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.working, a.cancel = true, cancel
+	return ctx, func() {
+		cancel()
+		a.mu.Lock()
+		a.working, a.cancel = false, nil
+		a.mu.Unlock()
+	}, nil
+}
+
+// Cancel stops the download, check or write in progress.
+func (a *App) Cancel() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cancel != nil {
+		a.cancel()
+	}
+}
+
+func (a *App) reporter(phase string) func(done, total int64) {
+	start, startDone := time.Now(), int64(-1)
+	return func(done, total int64) {
+		if startDone < 0 {
+			startDone = done
+		}
+		rate := 0.0
+		if s := time.Since(start).Seconds(); s > 0.3 {
+			rate = float64(done-startDone) / s
+		}
+		runtime.EventsEmit(a.ctx, "progress", Progress{Phase: phase, Done: done, Total: total, Rate: rate})
+	}
+}
+
+// Latest asks the release center for the newest image.
+func (a *App) Latest() (*Latest, error) {
+	r, err := release.Latest(a.ctx, release.Image)
+	if err != nil {
+		return nil, code("latest", err)
+	}
+	a.mu.Lock()
+	a.rel = r
+	a.mu.Unlock()
+	return &Latest{Version: r.Version, Build: r.Build, Name: r.File.Name, Size: r.File.Size}, nil
+}
+
+// Update is a newer YesNAS Writer, for the link next to the version number.
+type Update struct {
+	Version string `json:"version"`
+	URL     string `json:"url"`
+}
+
+// CheckUpdate asks the release center whether a Writer newer than version (this copy's, from wails.json) exists.
+// Any failure just means no link is shown.
+func (a *App) CheckUpdate(version string) *Update {
+	r, err := release.Update(a.ctx, release.BuildOf(version))
+	if err != nil || r == nil {
+		if err != nil {
+			log.Printf("update check: %v", err)
+		}
+		return nil
+	}
+	return &Update{Version: r.Version, URL: r.File.URL}
+}
+
+// Download fetches (or re-checks the cached copy of) the latest image and makes it the source.
+func (a *App) Download() (*Source, error) {
+	a.mu.Lock()
+	r := a.rel
+	a.mu.Unlock()
+	if r == nil {
+		if _, err := a.Latest(); err != nil {
+			return nil, err
+		}
+		a.mu.Lock()
+		r = a.rel
+		a.mu.Unlock()
+	}
+	ctx, end, err := a.begin()
+	if err != nil {
+		return nil, err
+	}
+	defer end()
+	path, err := r.Download(ctx, a.reporter("check"), a.reporter("download"))
+	if err != nil {
+		return nil, code("download", err)
+	}
+	s := &Source{Name: r.File.Name, Size: r.File.Size, Official: true, Version: r.Version, Download: true, path: path, sha256: r.File.SHA256}
+	a.setSource(s)
+	return s, nil
+}
+
+// ChooseFile lets the user pick a local .img or .iso, hashes it and checks whether it is an official release.
+// Returns nil when the dialog is cancelled.
+func (a *App) ChooseFile(title string) (*Source, error) {
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title:   title,
+		Filters: []runtime.FileFilter{{DisplayName: "Disk image (*.img, *.iso)", Pattern: "*.img;*.iso"}},
+	})
+	if err != nil || path == "" {
+		return nil, nil
+	}
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return nil, errors.New("bad_file")
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext != ".img" && ext != ".iso" {
+		return nil, errors.New("bad_file")
+	}
+	ctx, end, err := a.begin()
+	if err != nil {
+		return nil, err
+	}
+	defer end()
+	sum, err := release.HashFile(ctx, path, a.reporter("hash"))
+	if err != nil {
+		return nil, code("hash", err)
+	}
+	s := &Source{Name: filepath.Base(path), Size: fi.Size(), path: path, sha256: sum}
+	for _, p := range []string{release.Image, release.ISO} {
+		if r, err := release.Latest(ctx, p); err == nil && r.File.SHA256 == sum && r.File.Size == fi.Size() {
+			s.Official, s.Version = true, r.Version
+			break
+		}
+	}
+	a.setSource(s)
+	return s, nil
+}
+
+func (a *App) setSource(s *Source) {
+	a.mu.Lock()
+	a.src = s
+	a.mu.Unlock()
+}
+
+// ClearSource forgets the chosen image.
+func (a *App) ClearSource() { a.setSource(nil) }
+
+// Drives lists the drives that can be written to.
+func (a *App) Drives() ([]Drive, error) {
+	a.mu.Lock()
+	src := a.src
+	a.mu.Unlock()
+	var avoid []string
+	if src != nil {
+		avoid = append(avoid, src.path)
+	}
+	l, err := disk.List(a.ctx, avoid...)
+	if err != nil {
+		return nil, code("drives", err)
+	}
+	a.mu.Lock()
+	a.drives = l
+	a.mu.Unlock()
+	out := make([]Drive, 0, len(l))
+	for _, d := range l {
+		out = append(out, Drive{ID: d.ID, Name: d.Name, Size: d.Size, Bus: d.Bus, TooSmall: src != nil && d.Size < src.Size})
+	}
+	return out, nil
+}
+
+// Written says how writing went.
+type Written struct {
+	Seconds float64 `json:"seconds"`
+	Ejected bool    `json:"ejected"`
+}
+
+// Write erases the drive, writes the source, reads it back to verify and ejects it.
+func (a *App) Write(id string) (*Written, error) {
+	a.mu.Lock()
+	src := a.src
+	var drv *disk.Drive
+	for _, d := range a.drives {
+		if d.ID == id {
+			d := d
+			drv = &d
+		}
+	}
+	a.mu.Unlock()
+	if src == nil || drv == nil {
+		return nil, errors.New("failed")
+	}
+	if drv.Size < src.Size {
+		return nil, flash.ErrTooSmall
+	}
+	ctx, end, err := a.begin()
+	if err != nil {
+		return nil, err
+	}
+	defer end()
+	start := time.Now()
+	ejected, err := a.write(ctx, src, *drv)
+	if err != nil {
+		if !errors.Is(err, flash.ErrAuth) && !errors.Is(err, disk.ErrChanged) && !disk.Exists(context.Background(), *drv) {
+			err = disk.ErrGone
+		}
+		return nil, code("write", err)
+	}
+	return &Written{Seconds: time.Since(start).Seconds(), Ejected: ejected}, nil
+}
+
+// write does the work of Write and reports whether the drive could be ejected.
+func (a *App) write(ctx context.Context, src *Source, d disk.Drive) (bool, error) {
+	// the drive must still be the one the user picked, and still not hold the system or the image
+	if err := disk.Recheck(ctx, d, src.path); err != nil {
+		return false, err
+	}
+	in, err := os.Open(src.path)
+	if err != nil {
+		return false, err
+	}
+	defer in.Close()
+	if fi, err := in.Stat(); err != nil || fi.Size() != src.Size {
+		return false, flash.ErrSourceChanged
+	}
+	if err := disk.Unmount(ctx, d); err != nil {
+		return false, err
+	}
+	awake := flash.KeepAwake()
+	defer awake()
+	out, err := flash.Open(ctx, d.Device)
+	if err != nil {
+		return false, err
+	}
+	defer out.Close()
+	// volumes may have been mounted again while the password prompt was open
+	if err := disk.Unmount(ctx, d); err != nil {
+		return false, err
+	}
+	if _, err := flash.Write(ctx, in, out, src.Size, src.sha256, a.reporter("write")); err != nil {
+		return false, err
+	}
+	if err := flash.Verify(ctx, out, src.Size, src.sha256, a.reporter("verify")); err != nil {
+		return false, err
+	}
+	out.Close()
+	runtime.EventsEmit(a.ctx, "progress", Progress{Phase: "eject", Done: 0, Total: 1})
+	if err := disk.Eject(ctx, d); err != nil {
+		log.Printf("eject: %v", err) // written and verified; the user can still eject it in Finder
+		return false, nil
+	}
+	return true, nil
+}

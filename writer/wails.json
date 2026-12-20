@@ -1,0 +1,16 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "YesNAS Writer",
+  "outputfilename": "YesNAS Writer",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "info": {
+    "companyName": "YesNAS",
+    "productName": "YesNAS Writer",
+    "productVersion": "0.1.1",
+    "copyright": "YesNAS",
+    "comments": "Writes the YesNAS system image to a USB drive"
+  }
+}
