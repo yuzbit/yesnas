@@ -110,13 +110,19 @@ var client = &http.Client{Timeout: 0}
 
 // Latest asks for the newest stable image of a platform. Only the platform is sent, nothing about this computer.
 func Latest(ctx context.Context, platform string) (*Release, error) {
-	return latest(ctx, App, platform)
+	return latest(ctx, App, url.Values{"platform": {platform}})
 }
 
-// Update looks for a YesNAS Writer newer than build. It returns nil when this copy is the newest
-// (or Writer has no release yet). The download link must be on dl.yuzbit.com over https.
-func Update(ctx context.Context, build int64) (*Release, error) {
-	r, err := latest(ctx, Self, Desktop)
+// Update looks for a YesNAS Writer newer than this copy's version. It returns nil when this copy is the newest
+// (or Writer has no release yet). The download link must be on dl.yuzbit.com over https. The check carries this
+// copy's version and the random device id, which is how the release center counts the versions in use.
+func Update(ctx context.Context, version string) (*Release, error) {
+	build := BuildOf(version)
+	q := url.Values{"platform": {Desktop}, "version": {version}, "build": {fmt.Sprint(build)}}
+	if d := Device(); d != "" {
+		q.Set("device", d)
+	}
+	r, err := latest(ctx, Self, q)
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil
 	}
@@ -138,10 +144,11 @@ func BuildOf(version string) int64 {
 	return a*1000000 + b*1000 + c
 }
 
-func latest(ctx context.Context, app, platform string) (*Release, error) {
+func latest(ctx context.Context, app string, q url.Values) (*Release, error) {
+	platform := q.Get("platform")
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server+"/v1/"+app+"/stable?"+url.Values{"platform": {platform}}.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server+"/v1/"+app+"/stable?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +171,14 @@ func latest(ctx context.Context, app, platform string) (*Release, error) {
 	if err != nil {
 		return nil, err
 	}
+	r, err := pick(m, platform, s)
+	if err == nil && app == App {
+		save(platform, s)
+	}
+	return r, err
+}
+
+func pick(m Manifest, platform string, s Signed) (*Release, error) {
 	for _, f := range m.Files {
 		if f.Platform == platform && f.URL != "" && f.Size > 0 && len(f.SHA256) == 64 && safeName(f.Name) {
 			f.SHA256 = strings.ToLower(f.SHA256)
@@ -343,4 +358,45 @@ func (c *ctxReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return c.r.Read(p)
+}
+
+// The last release notes seen for a platform are kept, so the window can show the latest image at once on the
+// next start while the release center is asked again.
+func savedPath(platform string) (string, error) {
+	d, err := CacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(d, "latest-"+platform+".json"), nil
+}
+
+func save(platform string, s Signed) {
+	p, err := savedPath(platform)
+	if err != nil {
+		return
+	}
+	if b, err := json.Marshal(s); err == nil && os.MkdirAll(filepath.Dir(p), 0o755) == nil {
+		_ = os.WriteFile(p, b, 0o644)
+	}
+}
+
+// Saved is the last release seen for a platform, verified again; it needs no network.
+func Saved(platform string) (*Release, error) {
+	p, err := savedPath(platform)
+	if err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	var s Signed
+	if err := json.Unmarshal(b, &s); err != nil {
+		return nil, err
+	}
+	m, err := s.verify(App)
+	if err != nil {
+		return nil, err
+	}
+	return pick(m, platform, s)
 }

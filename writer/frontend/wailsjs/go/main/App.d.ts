@@ -4,7 +4,7 @@ import {main} from '../models';
 
 export function Cancel():Promise<void>;
 
-export function CheckUpdate(arg1:string):Promise<main.Update>;
+export function CheckUpdate(arg1:string,arg2:string):Promise<main.Update>;
 
 export function ChooseFile(arg1:string):Promise<main.Source>;
 

@@ -28,6 +28,9 @@ type App struct {
 	drives  []disk.Drive
 	cancel  context.CancelFunc
 	working bool
+	hello   sync.Once
+
+	fresh chan struct{} // closed when the startup check for the latest image is done
 }
 
 // Source is the image that will be written.
@@ -68,7 +71,32 @@ type Progress struct {
 
 func NewApp() *App { return &App{} }
 
-func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	a.prefetch()
+}
+
+// prefetch asks the release center for the latest image as soon as the app starts, so the network round trip
+// overlaps with the window opening. A newer answer than the one shown reaches the page as the "latest" event.
+func (a *App) prefetch() {
+	a.fresh = make(chan struct{})
+	go func() {
+		defer close(a.fresh)
+		r, err := release.Latest(a.ctx, release.Image)
+		if err != nil {
+			log.Printf("latest: %v", err)
+			return
+		}
+		a.mu.Lock()
+		a.rel = r
+		a.mu.Unlock()
+		runtime.EventsEmit(a.ctx, "latest", latestOf(r))
+	}()
+}
+
+func latestOf(r *release.Release) *Latest {
+	return &Latest{Version: r.Version, Build: r.Build, Name: r.File.Name, Size: r.File.Size}
+}
 
 // codes are the errors the page knows how to explain; anything else is shown as a general failure.
 var codes = []error{
@@ -135,16 +163,40 @@ func (a *App) reporter(phase string) func(done, total int64) {
 	}
 }
 
-// Latest asks the release center for the newest image.
+// Latest answers at once with the newest image already known: from this start's check, or else the one saved
+// from the last start (the fresh answer then follows as the "latest" event). With neither it waits for the check.
 func (a *App) Latest() (*Latest, error) {
-	r, err := release.Latest(a.ctx, release.Image)
-	if err != nil {
-		return nil, code("latest", err)
-	}
 	a.mu.Lock()
-	a.rel = r
+	r := a.rel
 	a.mu.Unlock()
-	return &Latest{Version: r.Version, Build: r.Build, Name: r.File.Name, Size: r.File.Size}, nil
+	if r == nil {
+		if saved, err := release.Saved(release.Image); err == nil {
+			a.mu.Lock()
+			if a.rel == nil {
+				a.rel = saved
+			}
+			r = a.rel
+			a.mu.Unlock()
+		}
+	}
+	if r == nil {
+		<-a.fresh
+		a.mu.Lock()
+		r = a.rel
+		a.mu.Unlock()
+	}
+	if r == nil {
+		// the startup check failed (offline?): ask again, which is also what Retry does
+		fresh, err := release.Latest(a.ctx, release.Image)
+		if err != nil {
+			return nil, code("latest", err)
+		}
+		a.mu.Lock()
+		a.rel = fresh
+		a.mu.Unlock()
+		r = fresh
+	}
+	return latestOf(r), nil
 }
 
 // Update is a newer YesNAS Writer, for the link next to the version number.
@@ -153,10 +205,12 @@ type Update struct {
 	URL     string `json:"url"`
 }
 
-// CheckUpdate asks the release center whether a Writer newer than version (this copy's, from wails.json) exists.
+// CheckUpdate is called once by the page with this copy's version (from wails.json) and its language. It tells
+// the release center this copy started (once, no periodic messages) and answers whether a newer Writer exists.
 // Any failure just means no link is shown.
-func (a *App) CheckUpdate(version string) *Update {
-	r, err := release.Update(a.ctx, release.BuildOf(version))
+func (a *App) CheckUpdate(version, lang string) *Update {
+	a.hello.Do(func() { go release.Hello(a.ctx, version, lang) })
+	r, err := release.Update(a.ctx, version)
 	if err != nil || r == nil {
 		if err != nil {
 			log.Printf("update check: %v", err)

@@ -37,7 +37,7 @@ export default function App() {
 
   // once per launch: is there a newer YesNAS Writer? Failures stay silent.
   useEffect(() => {
-    backend.checkUpdate(__APP_VERSION__).then(setUpdate, () => {})
+    backend.checkUpdate(__APP_VERSION__, navigator.language).then(setUpdate, () => {})
   }, [])
   const [failure, setFailure] = useState('failed')
   const [p, setP] = useState<Progress | null>(null)
@@ -50,6 +50,8 @@ export default function App() {
     backend.latest().then(setLatest, (e) => setLatestErr(String(e)))
   }, [])
   useEffect(loadLatest, [loadLatest])
+  // a fresher answer from the release center replaces the one shown from the last start
+  useEffect(() => backend.onLatest((l) => { setLatest(l); setLatestErr(null) }), [])
 
   // keep the drive list current while on the main screen; drives appear and vanish as they are plugged in
   useEffect(() => {

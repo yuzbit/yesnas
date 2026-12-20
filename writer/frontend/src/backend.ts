@@ -18,7 +18,8 @@ export interface Backend {
   drives(): Promise<Drive[]>
   write(id: string): Promise<Written>
   cancel(): Promise<void>
-  checkUpdate(version: string): Promise<Update | null>
+  checkUpdate(version: string, lang: string): Promise<Update | null>
+  onLatest(f: (l: Latest) => void): () => void
   onProgress(f: (p: Progress) => void): () => void
 }
 
@@ -30,7 +31,8 @@ const real: Backend = {
   drives: () => Go.Drives().then((d) => (d ?? []) as Drive[]),
   write: (id) => Go.Write(id) as Promise<Written>,
   cancel: () => Go.Cancel(),
-  checkUpdate: (v) => Go.CheckUpdate(v).then((u) => (u ?? null) as Update | null),
+  checkUpdate: (v, lang) => Go.CheckUpdate(v, lang).then((u) => (u ?? null) as Update | null),
+  onLatest: (f) => EventsOn('latest', f),
   onProgress: (f) => EventsOn('progress', f),
 }
 
@@ -75,6 +77,7 @@ function simulated(): Backend {
     },
     cancel: async () => { stop = true },
     checkUpdate: async () => null,
+    onLatest: () => () => {},
     onProgress: (f) => {
       listeners.push(f)
       return () => { listeners = listeners.filter((x) => x !== f) }

@@ -6,8 +6,8 @@ export function Cancel() {
   return window['go']['main']['App']['Cancel']();
 }
 
-export function CheckUpdate(arg1) {
-  return window['go']['main']['App']['CheckUpdate'](arg1);
+export function CheckUpdate(arg1, arg2) {
+  return window['go']['main']['App']['CheckUpdate'](arg1, arg2);
 }
 
 export function ChooseFile(arg1) {
