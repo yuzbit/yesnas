@@ -50,3 +50,25 @@ func TestClientForm(t *testing.T) {
 		t.Fatal("bad url accepted")
 	}
 }
+
+func TestRedirectPath(t *testing.T) {
+	f := clientForm{Name: "x", Redirects: []string{"/apps/x/auth/callback"}}
+	if err := f.check(); err != nil {
+		t.Fatal(err)
+	}
+	if (&clientForm{Name: "x", Redirects: []string{"//evil.example/cb"}}).check() == nil {
+		t.Fatal("a path starting with // accepted")
+	}
+	c := Client{Redirects: f.Redirects}
+	for to, want := range map[string]bool{
+		"http://nas.local:8088/apps/x/auth/callback":   true,
+		"https://nas.local:8088/apps/x/auth/callback":  false, // not the scheme in use
+		"http://evil.example/apps/x/auth/callback":     false,
+		"http://nas.local:8088/apps/x/auth/callback?a": false,
+		"/apps/x/auth/callback":                        false,
+	} {
+		if got := c.returns(to, "http://nas.local:8088"); got != want {
+			t.Errorf("%s: %v, want %v", to, got, want)
+		}
+	}
+}

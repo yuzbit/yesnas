@@ -67,6 +67,7 @@ type Service struct {
 	copyDir   func(ctx context.Context, from, to string) error
 
 	deploying sync.Mutex
+	titles    sync.Map // project name to the title its deploy task shows (see Setup)
 	deploys   map[string]Deploy
 
 	meter   meter

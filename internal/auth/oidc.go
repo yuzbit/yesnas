@@ -46,7 +46,7 @@ type Client struct {
 	ID        string   `json:"id"`
 	Name      string   `json:"name"`
 	Secret    string   `json:"secret,omitempty"` // SHA-256 of the secret; not given to the web page
-	Redirects []string `json:"redirects"`        // addresses it may return to after login
+	Redirects []string `json:"redirects"`        // addresses it may return to after login; a bare path (/apps/x/callback) is that path on the YesNAS site in use
 	Groups    []string `json:"groups"`           // which groups may use it; when this and Users are both empty, all users may
 	Users     []int64  `json:"users"`            // users individually allowed
 	Created   int64    `json:"created"`
@@ -157,7 +157,8 @@ func (f *clientForm) check() error {
 			continue
 		}
 		p, err := url.Parse(u)
-		if err != nil || p.Scheme == "" || p.Fragment != "" || (p.Scheme == "http" || p.Scheme == "https") && p.Host == "" {
+		path := strings.HasPrefix(u, "/") && !strings.HasPrefix(u, "//") // the same path on whichever YesNAS address is used
+		if err != nil || p.Fragment != "" || !path && (p.Scheme == "" || (p.Scheme == "http" || p.Scheme == "https") && p.Host == "") {
 			return errors.New("Invalid redirect URL: " + u)
 		}
 		if !slices.Contains(out, u) {
@@ -212,6 +213,37 @@ func (s *Service) saveClient(w http.ResponseWriter, r *http.Request, id string) 
 	}
 	s.rec.Record(events.Info, ssoSource, "Added app "+f.Name)
 	httpx.JSON(w, map[string]string{"id": c.ID, "secret": secret})
+}
+
+// returns says whether the app may be sent back to this address. site is the YesNAS address the person is using,
+// which a redirect given as a bare path stays on.
+func (c Client) returns(to, site string) bool {
+	return slices.ContainsFunc(c.Redirects, func(u string) bool {
+		if strings.HasPrefix(u, "/") {
+			return !strings.HasPrefix(u, "//") && site+u == to
+		}
+		return u == to
+	})
+}
+
+// AddClient registers an app for single sign-on that every user may use, and returns its ID and secret.
+// The secret is only known now; YesNAS keeps a hash of it.
+func (s *Service) AddClient(ctx context.Context, name string, redirects []string) (id, secret string, err error) {
+	f := clientForm{Name: name, Redirects: redirects}
+	if err := f.check(); err != nil {
+		return "", "", err
+	}
+	list, err := s.clients(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	secret = rand.Text()
+	c := Client{ID: strings.ToLower(rand.Text()[:16]), Name: f.Name, Secret: hash(secret), Redirects: f.Redirects, Groups: f.Groups, Users: f.Users, Created: time.Now().Unix()}
+	if err := s.prefs.Save(ctx, clientsKey, append(list, c)); err != nil {
+		return "", "", err
+	}
+	s.rec.Record(events.Info, ssoSource, "Added app "+f.Name)
+	return c.ID, secret, nil
 }
 
 func (s *Service) editClient(ctx context.Context, id string, edit func(*Client) error) (string, error) {
@@ -344,7 +376,7 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	i := slices.IndexFunc(list, func(c Client) bool { return c.ID == q.Get("client_id") })
-	if i < 0 || !slices.Contains(list[i].Redirects, q.Get("redirect_uri")) {
+	if i < 0 || !list[i].returns(q.Get("redirect_uri"), issuer(r)) {
 		// if the callback address doesn't match, don't redirect back, so it can't be used to trick people
 		http.Error(w, i18n.R(r, "This app isn't registered in YesNAS, or its redirect URL doesn't match. Check it in YesNAS under System → Users → Single sign-on."), http.StatusBadRequest)
 		return
@@ -354,7 +386,7 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 		if st := q.Get("state"); st != "" {
 			v.Set("state", st)
 		}
-		u, _ := url.Parse(c.Redirects[slices.Index(c.Redirects, q.Get("redirect_uri"))])
+		u, _ := url.Parse(q.Get("redirect_uri")) // one of the client's own, checked above
 		old := u.Query()
 		for k, x := range v {
 			old[k] = x

@@ -34,6 +34,11 @@ export const wizard = createStore<'' | 'open' | 'closed'>('')
 /** Once accounts exist, only an admin can view */
 export const setupInfo = () => request<SetupInfo>(account.get()?.name ? '/api/v1/setup/info' : '/api/v1/auth/wizard')
 export const startSetup = (c: Choice) => request('/api/v1/setup', 'POST', c)
+/** An app offered on first run, as the release center lists it; name and desc are by language, art is SVG paths on a 48×48 grid */
+export type FirstApp = { id: string; name: Record<string, string>; desc: Record<string, string>; size: string; art: string[] }
+export const firstApps = () => request<FirstApp[]>('/api/v1/setup/apps')
+/** Installed in the background once the system runs from where it is set up to */
+export const pickApps = (apps: string[], lang: string) => request('/api/v1/setup/apps', 'POST', { apps, lang })
 export const setupJob = () => request<SetupJob>('/api/v1/setup')
 /** Start from a saved system that was found; the server restarts right away */
 export const adoptSaved = (pool: string) => request('/api/v1/auth/wizard/use', 'POST', { pool })

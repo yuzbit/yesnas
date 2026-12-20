@@ -39,6 +39,7 @@ import (
 	"yesnas/internal/sharing"
 	"yesnas/internal/snaps"
 	"yesnas/internal/space"
+	"yesnas/internal/starter"
 	"yesnas/internal/storage"
 	"yesnas/internal/stream"
 	"yesnas/internal/system"
@@ -253,6 +254,13 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 		return lang
 	}
 	device.Release = settingsPage.LatestRelease
+	// apps picked in the setup wizard, installed once the system runs from where it was set up to
+	picked := starter.New(prefs, journal)
+	picked.Fetch = func(ctx context.Context) ([]byte, error) { return update.Extra(ctx, "apps") }
+	picked.Ready = func() bool { return (!update.Live() || update.Persistent()) && !wizard.Active() }
+	picked.Has, picked.Folder, picked.SavedEnv, picked.Setup = docker.Has, docker.Folder, docker.SavedEnv, docker.Setup
+	picked.Client, picked.AddWeb, picked.Lang = login.AddClient, embedded.Add, settingsPage.Lang
+	picked.Host = func() string { return "http://127.0.0.1:" + strconv.Itoa(front.Info().HTTP) }
 	guard, err := security.New(ctx, prefs, journal)
 	if err != nil {
 		return err
@@ -292,6 +300,7 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 		alerts,
 		settingsPage,
 		wizard,
+		picked,
 		metrics.New(metrics.NewReader("/"), metrics.NewStore(db), hub),
 		disks,
 		share,

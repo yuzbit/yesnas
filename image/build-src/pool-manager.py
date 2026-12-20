@@ -182,8 +182,10 @@ def forget(uuid):
     rest = [line for line in FOUND.read_text().splitlines() if line.split()[:1] != [uuid]]
     FOUND.write_text("".join(line + "\n" for line in rest), encoding="ascii")
 PENDING = Path("/run/live/yesnas-persist-pending")  # YesNAS reads it to say a restart is needed
-# Left behind: temporary mode's Docker data (once saved, Docker uses its own folder on the pool), temporary files and the package cache
-SKIP = ("/var/lib/docker/", "/var/lib/containerd/", "/tmp/", "/var/tmp/", "/var/cache/apt/")
+# Left behind: temporary mode's Docker data (once saved, Docker uses its own folder on the pool), temporary files, the package cache,
+# and YesNAS's note of this boot's running time: copied while running, the next boot would read it as a stop without shutting down
+SKIP = ("/var/lib/docker/", "/var/lib/containerd/", "/tmp/", "/var/tmp/", "/var/cache/apt/",
+        "/home/yesnas/.local/share/yesnas/power.json*")
 
 
 def overlay_upper():

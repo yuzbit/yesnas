@@ -222,6 +222,24 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, apps)
 }
 
+// Add puts an app into the list, or replaces the one with the same ID.
+func (s *Service) Add(ctx context.Context, a App) error {
+	a.Name, a.Upstream, a.CanImport = strings.TrimSpace(a.Name), strings.TrimRight(strings.TrimSpace(a.Upstream), "/"), false
+	if err := a.check(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	apps := slices.DeleteFunc(slices.Clone(s.apps), func(x App) bool { return x.ID == a.ID })
+	s.mu.Unlock()
+	apps = append(apps, a)
+	if err := s.store.Save(ctx, key, apps); err != nil {
+		return err
+	}
+	s.set(apps)
+	slog.Info("web app added", "id", a.ID)
+	return nil
+}
+
 func (s *Service) save(w http.ResponseWriter, r *http.Request) {
 	var apps []App
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&apps); err != nil {

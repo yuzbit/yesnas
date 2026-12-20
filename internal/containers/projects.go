@@ -288,6 +288,76 @@ func (s *Service) deploy(ctx context.Context, name, yaml string, pull bool) erro
 	return s.deployTo(p, old, yaml, res, dirs, pull)
 }
 
+// Setup writes a new Compose project's .env (its passwords, only the owner may read it), deploys it and waits until it is done.
+// Progress shows like any deployment, under title (the app's name) when given. An existing .env is replaced.
+func (s *Service) Setup(ctx context.Context, name, title, yaml string, env map[string]string) error {
+	if !validProject.MatchString(name) {
+		return errors.New("Project names can contain only lowercase letters, digits, - and _")
+	}
+	dir := filepath.Join(s.place(), name)
+	if p, err := s.project(name); err == nil {
+		dir = p.Dir
+	}
+	var b strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		if strings.ContainsAny(env[k], "\n\r") {
+			return fmt.Errorf("The value of %s has a line break", k)
+		}
+		fmt.Fprintf(&b, "%s=%s\n", k, env[k])
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := slow.WriteFile(filepath.Join(dir, ".env"), []byte(b.String()), 0o600); err != nil {
+		return err
+	}
+	if title != "" {
+		s.titles.Store(name, title)
+		defer s.titles.Delete(name)
+	}
+	if err := s.deploy(ctx, name, yaml, true); err != nil {
+		return err
+	}
+	for {
+		s.deploying.Lock()
+		d := s.deploys[name]
+		s.deploying.Unlock()
+		if d.Done {
+			if d.Error != "" {
+				return errors.New(d.Error)
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// SavedEnv reads a project's .env, so setting it up again keeps the passwords its data was made with.
+func (s *Service) SavedEnv(name string) map[string]string {
+	out := map[string]string{}
+	dir := filepath.Join(s.place(), name)
+	if p, err := s.project(name); err == nil {
+		dir = p.Dir
+	}
+	b, _ := slow.ReadFile(filepath.Join(dir, ".env"))
+	for _, l := range strings.Split(string(b), "\n") {
+		if k, v, ok := strings.Cut(l, "="); ok && !strings.HasPrefix(strings.TrimSpace(k), "#") {
+			out[strings.TrimSpace(k)] = v
+		}
+	}
+	return out
+}
+
+// Has says whether a Compose project or a container already has this name.
+func (s *Service) Has(name string) bool {
+	_, ok := s.Named(name)
+	return ok || slices.ContainsFunc(s.projects(), func(p Project) bool { return p.Name == name })
+}
+
 // deployTo deploys the checked content; an empty yaml means the file didn't change.
 func (s *Service) deployTo(p Project, old []byte, yaml string, res Checked, dirs []string, pull bool) error {
 	name := p.Name
@@ -300,7 +370,11 @@ func (s *Service) deployTo(p Project, old []byte, yaml string, res Checked, dirs
 			return err
 		}
 	}
-	end := s.tasks.Begin("Containers", "Deploy "+name, fmt.Sprintf("Compose project · %d services", len(res.Services)))
+	label := name
+	if t, ok := s.titles.Load(name); ok {
+		label = t.(string)
+	}
+	end := s.tasks.Begin("Containers", "Deploy "+label, fmt.Sprintf("Compose project · %d services", len(res.Services)))
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), deployTimeout)
 		defer cancel()

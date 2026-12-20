@@ -11,7 +11,10 @@ import {
   adoptSaved,
   updateDrive,
   wizard,
+  firstApps,
+  pickApps,
   type Choice,
+  type FirstApp,
   type Lost,
   type Mode,
   type Saved,
@@ -32,7 +35,7 @@ import { fieldCls, Label, Message } from './Login'
 import { byBay, modelOf } from './nas/poolUtils'
 import { DriveShape } from './nas/DriveShape'
 
-type Step = 'welcome' | 'mode' | 'place' | 'account' | 'run'
+type Step = 'welcome' | 'mode' | 'place' | 'account' | 'apps' | 'run'
 
 const RESUME = 'yesnas.setup'
 /** Changing the language reloads the page; remember the step so setup continues there */
@@ -46,7 +49,7 @@ const kept = (() => {
   }
 })()
 
-/** First run of the USB system: welcome → how to run → where the system lives → admin → progress → restart */
+/** First run of the USB system: welcome → how to run → where the system lives → admin → apps to install → progress → restart */
 export function Setup() {
   const me = useStore(account)
   // already signed in: the page was reloaded halfway through setup, keep showing progress
@@ -69,13 +72,15 @@ export function Setup() {
     return () => void (stop = true)
   }, [choosing])
 
-  const finish = async () => {
+  const finish = async (picked: string[]) => {
+    // installed by the server once the system runs from where it is set up to; a failure here only means no apps
+    if (picked.length) await pickApps(picked, isEn ? 'en' : 'zh').catch(() => {})
     if (!choice) return wizard.set('closed')
     setStep('run')
   }
 
-  // running from memory has no drive step
-  const path: Step[] = mode === 'disk' ? ['mode', 'place', 'account'] : ['mode', 'account']
+  // running from memory has no drive step, and keeps nothing to install apps into
+  const path: Step[] = mode === 'disk' ? ['mode', 'place', 'account', 'apps'] : ['mode', 'account']
   const at = path.indexOf(step)
   return (
     <main className="relative flex min-h-svh flex-col overflow-x-clip bg-canvas">
@@ -113,7 +118,8 @@ export function Setup() {
         />
       )}
       {step === 'place' && mode && info && <PlacePage info={info} onBack={() => setStep('mode')} onNext={(c) => (setChoice({ ...c, fresh }), setStep(account.get()?.name ? 'run' : 'account'))} />}
-      {step === 'account' && <AccountPage fixed={me?.admin_name} onBack={() => setStep(choice ? 'place' : 'mode')} onDone={finish} />}
+      {step === 'account' && <AccountPage fixed={me?.admin_name} onBack={() => setStep(choice ? 'place' : 'mode')} onDone={() => (choice ? setStep('apps') : void finish([]))} />}
+      {step === 'apps' && <AppsPage onDone={(picked) => void finish(picked)} />}
       {step === 'run' && <RunPage choice={choice} onRetry={() => setStep('mode')} />}
       <ConfirmHost />
     </main>
@@ -541,7 +547,7 @@ function AccountPage({ fixed, onBack, onDone }: { fixed?: string; onBack: () => 
       title={t`Create admin`}
       desc={t`Used to sign in to YesNAS and SSH.`}
       narrow
-      foot={<Foot onBack={onBack} onNext={() => form.current?.requestSubmit()} next={t`Finish`} off={!name.trim() || !pass || !again} busy={busy} />}
+      foot={<Foot onBack={onBack} onNext={() => form.current?.requestSubmit()} next={t`Continue`} off={!name.trim() || !pass || !again} busy={busy} />}
     >
       <form ref={form} onSubmit={(e) => (e.preventDefault(), void send())}>
         <Label htmlFor="setup-name">{t`Username`}</Label>
@@ -579,6 +585,97 @@ function AccountPage({ fixed, onBack, onDone }: { fixed?: string; onBack: () => 
         <Message err={err} />
         <button type="submit" hidden aria-hidden tabIndex={-1} />
       </form>
+    </Panel>
+  )
+}
+
+/* ——— Apps to install ——— */
+
+/** Apps to install once the system is set up, as the release center lists them. The admin exists by now, so there is no
+ * way back; when nothing can be offered (no internet) the step is skipped */
+function AppsPage({ onDone }: { onDone: (picked: string[]) => void }) {
+  const [apps, setApps] = useState<FirstApp[] | null>(null)
+  const [picked, setPicked] = useState<string[]>([])
+  const done = useRef(onDone)
+  useEffect(() => {
+    let stop = false
+    firstApps().then(
+      (list) => {
+        if (stop) return
+        if (!list.length) return done.current([])
+        setApps(list)
+        setPicked(list.map((a) => a.id))
+      },
+      () => !stop && done.current([]),
+    )
+    return () => void (stop = true)
+  }, [])
+  const text = (v: Record<string, string>) => (isEn ? v.en : v.zh || v.en) ?? ''
+  const flip = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
+  return (
+    <Panel
+      title={t`Install apps`}
+      desc={t`They install in the background once setup is done, with progress in the corner of the page.`}
+      foot={
+        <Foot
+          onNext={() => onDone(picked)}
+          next={picked.length ? t`Finish` : t`Skip`}
+          off={!apps}
+          extra={picked.length > 0 && <span className="hidden text-[12px] text-sub sm:inline">{t`Needs an internet connection`}</span>}
+        />
+      }
+    >
+      <div role="group" aria-label={t`Apps`} className="grid gap-3 sm:grid-cols-2 sm:gap-5">
+        {!apps && (
+          <div className="col-span-full flex justify-center py-10">
+            <Spinner />
+          </div>
+        )}
+        {apps?.map((a) => {
+          const on = picked.includes(a.id)
+          return (
+            <button
+              key={a.id}
+              type="button"
+              role="checkbox"
+              aria-checked={on}
+              aria-label={text(a.name)}
+              onClick={() => flip(a.id)}
+              className={cn(
+                'group relative grid grid-cols-[40px_1fr] items-start gap-x-4 rounded-2xl bg-card px-5 py-4 text-left ring-inset transition-shadow duration-300 sm:rounded-3xl sm:px-7 sm:py-6',
+                on ? 'bg-accent/[0.06] ring-2 ring-accent' : 'ring-1 ring-edge hover:ring-tint/20',
+              )}
+            >
+              <svg
+                viewBox="0 0 48 48"
+                aria-hidden
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.3}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className={cn('row-span-3 size-10 transition-colors duration-300', on ? 'text-accent' : 'text-sub group-hover:text-ink')}
+              >
+                {a.art.map((d, i) => (
+                  <path key={i} d={d} />
+                ))}
+              </svg>
+              <span className="flex items-center justify-between gap-3">
+                <span className="text-[17px] font-semibold tracking-tight">{text(a.name)}</span>
+                <span aria-hidden className={cn('grid size-5 place-items-center rounded-full transition-colors', on ? 'bg-accent text-white' : 'ring-[1.5px] ring-tint/30 ring-inset')}>
+                  {on && (
+                    <svg viewBox="0 0 16 16" className="size-3" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3.5 8.5l3 3 6-7" />
+                    </svg>
+                  )}
+                </span>
+              </span>
+              <span className="mt-1 text-[13px] leading-5 text-sub">{text(a.desc)}</span>
+              {a.size && <span className="mt-3 font-mono text-[12px] text-mute">{t`About ${a.size}`}</span>}
+            </button>
+          )
+        })}
+      </div>
     </Panel>
   )
 }
@@ -760,10 +857,10 @@ function Panel({ title, desc, wide, narrow, foot, children }: { title: string; d
   )
 }
 
-function Foot({ onBack, onNext, next, off, busy, extra }: { onBack: () => void; onNext: () => void; next: string; off?: boolean; busy?: boolean; extra?: ReactNode }) {
+function Foot({ onBack, onNext, next, off, busy, extra }: { onBack?: () => void; onNext: () => void; next: string; off?: boolean; busy?: boolean; extra?: ReactNode }) {
   return (
     <div className="sticky bottom-0 mt-4 flex items-center justify-between gap-4 bg-canvas py-5">
-      <Plain onClick={onBack}>{t`Back`}</Plain>
+      {onBack ? <Plain onClick={onBack}>{t`Back`}</Plain> : <span />}
       <div className="flex items-center gap-6">
         {extra}
         <Big onClick={onNext} off={off} busy={busy}>

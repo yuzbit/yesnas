@@ -172,6 +172,54 @@ func Check(ctx context.Context, channel, device string) (*Signed, *Manifest, err
 	return &s, &m, nil
 }
 
+// Extra downloads a small file published with YesNAS for a platform other than this device's own, such as the list of apps
+// offered on first run ("apps"). Its release notes are signed, and the file must match the checksum in them.
+func Extra(ctx context.Context, platform string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	get := func(u string, limit int64) ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, errors.New("Couldn't reach the update server")
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("The update server returned an error (%d)", res.StatusCode)
+		}
+		return io.ReadAll(io.LimitReader(res.Body, limit))
+	}
+	b, err := get(server+"/v1/"+App+"/stable?"+url.Values{"platform": {platform}}.Encode(), 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	var s Signed
+	if err := json.Unmarshal(b, &s); err != nil {
+		return nil, errors.New("The update server returned something unexpected")
+	}
+	m, err := s.Verify()
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range m.Files {
+		if f.Platform != platform || len(f.SHA256) != 64 {
+			continue
+		}
+		body, err := get(f.URL, 1<<20)
+		if err != nil {
+			return nil, err
+		}
+		if sum := sha256.Sum256(body); hex.EncodeToString(sum[:]) != strings.ToLower(f.SHA256) {
+			return nil, errors.New("The downloaded file doesn't match its checksum")
+		}
+		return body, nil
+	}
+	return nil, errors.New("Nothing was published for " + platform)
+}
+
 // Device is this device's number for the release center: computed from machine-id so the original ID cannot be seen.
 func Device() string {
 	id, err := os.ReadFile("/etc/machine-id")
