@@ -115,25 +115,30 @@ func (m *Manager) build(ctx context.Context, disks []block, s spec) (id string, 
 	if err != nil {
 		return "", err
 	}
+	if levels[s.level].raid == "" {
+		trimLater(ctx, dir)
+	}
 	return id, os.Chown(dir, m.UID, m.GID)
 }
 
-// mkfs is the format command. On arrays no flash TRIM is done: the array splits it into many small pieces sent to each drive, which takes minutes for several TB,
-// and with redundancy it also waits on the sync. The drives were already wiped before building the array, and files deleted later are trimmed by the file system itself.
+// trimLater tells the flash drive under a new pool that all of it is free, after the pool is ready. Done while formatting
+// it holds up creating by a minute on a large drive in a slow slot; mounted, fstrim only sends what the file system doesn't use.
+func trimLater(ctx context.Context, dir string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Hour)
+		defer cancel()
+		_ = exec.CommandContext(ctx, "fstrim", dir).Run() // a drive without TRIM (a hard drive, some USB) just says no
+	}()
+}
+
+// mkfs is the format command. It sends no flash TRIM: over a whole drive that takes up to a minute on a large one in a slow slot,
+// and on an array the array splits it into many small pieces sent to each drive, which takes minutes for several TB and waits on
+// the sync. A single drive is trimmed once mounted, in the background (trimLater); files deleted later are trimmed by the file system.
 func (s spec) mkfs(id, dev string) []string {
-	syncing := levels[s.level].raid != ""
 	if s.fs == "ext4" {
-		cmd := []string{"mkfs.ext4", "-q", "-m", "1", "-L", s.name, "-U", id}
-		if syncing {
-			cmd = append(cmd, "-E", "nodiscard")
-		}
-		return append(cmd, dev)
+		return []string{"mkfs.ext4", "-q", "-m", "1", "-E", "nodiscard", "-L", s.name, "-U", id, dev}
 	}
-	cmd := []string{"mkfs.btrfs", "--quiet", "--label", s.name, "--uuid", id, "--data", "single", "--metadata", "dup"}
-	if syncing {
-		cmd = append(cmd, "--nodiscard")
-	}
-	return append(cmd, dev)
+	return []string{"mkfs.btrfs", "--quiet", "--nodiscard", "--label", s.name, "--uuid", id, "--data", "single", "--metadata", "dup", dev}
 }
 
 // clean reads the drive directly to confirm there are no file system or partition marks, without relying on the system cache.

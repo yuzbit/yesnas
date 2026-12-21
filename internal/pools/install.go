@@ -505,6 +505,7 @@ func (m *Manager) poolOn(ctx context.Context, dev, name string) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	trimLater(ctx, dir)
 	m.made = id
 	return id, os.Chown(dir, m.UID, m.GID)
 }
