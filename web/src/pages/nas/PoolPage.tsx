@@ -10,7 +10,7 @@ import { leftText } from '../../api/tasks'
 import { poolBusy } from '../../api/pools'
 import { useStore } from '../../lib/store'
 import type { Disk, Pool } from '../../api/types'
-import { kindHex, kindName, partsOf, useKinds } from '../../api/usage'
+import { kindHex, kindName, partsOf, useKinds, withEmpty } from '../../api/usage'
 import { Amount } from '../../components/Amount'
 import { Columns, Donut, Ring } from '../../components/charts'
 import { Segmented } from '../../components/form'
@@ -281,7 +281,9 @@ function Analysis({
 
   // Breakdown: colors per type, tiny ones merged into Other
   const counted = useKinds()
-  const slices = [...partsOf(counted?.[root.path], root.kinds, root.used).map((s) => ({ label: s.label, n: s.n, color: s.hex })).sort((a, b) => b.n - a.n), { label: t`Free@space`, n: root.free, color: FREE }]
+  // with little stored, the main kinds still empty are listed at 0 so the legend keeps its shape; the ring skips them
+  const counts = partsOf(counted?.[root.path], root.kinds, root.used).sort((a, b) => b.n - a.n)
+  const slices = [...withEmpty(counts, 5).map((s) => ({ label: s.label, n: s.n, color: s.hex })), { label: t`Free@space`, n: root.free, color: FREE }]
   const cap = root.used + root.free
   // Monthly growth: the largest types drawn separately, the rest merged into Other
   const months = monthsOf(root)
@@ -365,7 +367,7 @@ function Analysis({
                 >
                   <span className={cn('size-2 shrink-0 rounded-full', s.color === FREE && 'ring-1 ring-dash')} style={{ background: s.color }} />
                   <span className="min-w-0 flex-1 truncate text-sub">{s.label}</span>
-                  <span className="tabular-nums">{s.n < 1e9 ? bytes(Math.round(s.n)) : disk(s.n)}</span>
+                  <span className={cn('tabular-nums', !s.n && 'text-sub')}>{!s.n ? '0 GB' : s.n < 1e9 ? bytes(Math.round(s.n)) : disk(s.n)}</span>
                   <span className="w-9 text-right text-mute tabular-nums">{cap ? Math.round((s.n / cap) * 100) : 0}%</span>
                 </li>
               ))}

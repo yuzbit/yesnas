@@ -1,7 +1,7 @@
 import { useEdit } from '../../api/access'
 import { useState, type ReactNode } from 'react'
 import { useSpace } from '../../api/space'
-import { addParts, useKinds, type Part } from '../../api/usage'
+import { addParts, useKinds, withEmpty, type Part } from '../../api/usage'
 import { volumes } from '../../api/live'
 import { loadMounts, NET_KINDS, netMounts, type NetMount } from '../../api/mounts'
 import { poolBusy } from '../../api/pools'
@@ -180,13 +180,13 @@ export function Pools({ layout, page }: { layout: Layout; page?: string }) {
         )}
         {parts.length > 0 && (
           <ul className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-[13px]">
-            {parts.map((x) => {
+            {withEmpty(parts, 4).map((x) => {
               const href = x.id === 'rest' ? spaceLink('space') : partLink(x.id, local, each)
               const inner = (
                 <>
                   <span className={cn('size-2 shrink-0 rounded-full', x.cls)} />
                   <span className="text-sub transition-colors group-hover:text-ink">{x.label}</span>
-                  <span className="tabular-nums">{x.n < 1e9 ? bytes(Math.round(x.n)) : size(x.n)}</span>
+                  <span className={cn('tabular-nums', !x.n && 'text-sub')}>{!x.n ? '0 GB' : x.n < 1e9 ? bytes(Math.round(x.n)) : size(x.n)}</span>
                 </>
               )
               const row = 'group flex items-center gap-2 whitespace-nowrap'

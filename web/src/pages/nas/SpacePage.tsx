@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { rescan, useSpace } from '../../api/space'
-import { addParts, loadKinds, useKinds, type Part } from '../../api/usage'
+import { addParts, loadKinds, useKinds, withEmpty, type Part } from '../../api/usage'
 import type { Layout, Pool } from '../../api/types'
 import { Donut } from '../../components/charts'
 import { DataTable, type Column } from '../../components/DataTable'
@@ -65,8 +65,9 @@ export function SpacePage({ layout }: { layout: Layout }) {
   const parts = bySize(addParts(each))
   const slices = [...parts.map((x) => ({ label: x.label, n: x.n, color: x.hex })), { label: t`Free@space`, n: cap.free, color: 'var(--color-free)' }]
   const [down, setDown] = useState(true)
-  const rows = [...parts].sort((a, b) => (down ? b.n - a.n : a.n - b.n))
-  const linkOf = (x: Part) => partLink(x.id, shown, each, picked)
+  // every kind is listed, the empty ones at 0 after the rest whichever way it is sorted, so it is clear what was counted
+  const rows = withEmpty([...parts].sort((a, b) => (down ? b.n - a.n : a.n - b.n)))
+  const linkOf = (x: Part) => (x.n ? partLink(x.id, shown, each, picked) : '')
   const columns: Column<Part>[] = [
     {
       key: 'kind',
@@ -85,7 +86,7 @@ export function SpacePage({ layout }: { layout: Layout }) {
       width: 'minmax(0,1fr)',
       align: 'right',
       show: 'sm',
-      cell: (x) => <span className="text-[13px] text-sub tabular-nums">{x.files?.toLocaleString() ?? '—'}</span>,
+      cell: (x) => <span className="text-[13px] text-sub tabular-nums">{x.n ? (x.files?.toLocaleString() ?? '—') : '—'}</span>,
     },
     ...(shown.length > 1 && shown.length <= MOST
       ? shown.map((p, i): Column<Part> => {
@@ -106,9 +107,9 @@ export function SpacePage({ layout }: { layout: Layout }) {
       width: 'minmax(84px,1fr)',
       align: 'right',
       sort: { dir: down ? 'desc' : 'asc', onClick: () => setDown(!down) },
-      cell: (x) => <span className="text-sm font-medium tabular-nums">{size(x.n)}</span>,
+      cell: (x) => <span className={cn('text-sm tabular-nums', x.n ? 'font-medium' : 'text-sub')}>{x.n ? size(x.n) : '0 GB'}</span>,
     },
-    { key: 'share', header: t`Share of used`, width: 'minmax(48px,1fr)', align: 'right', cell: (x) => <span className="text-[13px] text-sub tabular-nums">{percent(x.n, cap.used)}</span> },
+    { key: 'share', header: t`Share of used`, width: 'minmax(48px,1fr)', align: 'right', cell: (x) => <span className="text-[13px] text-sub tabular-nums">{x.n ? percent(x.n, cap.used) : '—'}</span> },
     { key: 'go', header: '', width: '14px', cell: (x) => linkOf(x) && <Icon d={ICON.chevronRight} size={14} stroke={1.8} className="text-mute" /> },
   ]
   const at = report && (Date.now() - report.at < 86_400_000 ? hm(report.at) : mdhm(report.at))
@@ -139,13 +140,13 @@ export function SpacePage({ layout }: { layout: Layout }) {
           // the line above the first row is cut off; on a phone the table below is enough
           <div className="w-full flex-1 overflow-hidden max-sm:hidden">
             <ul className="-mt-px grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3" onMouseLeave={() => setLit(-1)}>
-              {parts.map((x, i) => {
-                const href = partLink(x.id, shown, each, picked)
+              {withEmpty(parts, 6).map((x, i) => {
+                const href = x.n ? partLink(x.id, shown, each, picked) : ''
                 const inner = (
                   <>
                     <span className="size-2 shrink-0 rounded-full" style={{ background: x.hex }} />
                     <span className="truncate text-sub transition-colors group-hover:text-ink">{x.label}</span>
-                    <span className="ml-auto whitespace-nowrap tabular-nums">{size(x.n)}</span>
+                    <span className={cn('ml-auto whitespace-nowrap tabular-nums', !x.n && 'text-sub')}>{x.n ? size(x.n) : '0 GB'}</span>
                   </>
                 )
                 const row = 'group flex h-11 items-center gap-2.5 text-sm'

@@ -35,6 +35,20 @@ export const listed = (id?: string | null): id is Listed => LISTED.some((x) => x
 export const kindHex = (kind?: string) => KINDS.find((x) => x.id === kind)?.hex ?? 'var(--color-grey)'
 export const kindName = (kind: string) => KINDS.find((x) => x.id === kind)?.label ?? ({ file: t`Other files`, system: t`System and other` } as Record<string, string>)[kind] ?? kind
 
+/** The order empty kinds are added in: the ones people store most first */
+const FILL = ['video', 'image', 'doc', 'docker', 'audio', 'zip', 'vm', 'snaps', 'trash']
+
+/** With little stored yet, a legend lists the main kinds that are still empty at 0, after the ones with data and before
+ * Other, until it names least kinds (all of them when least is left out), so it keeps its shape and shows what is counted.
+ * Nothing is added while nothing is counted */
+export function withEmpty(parts: Part[], least = KINDS.length + 1): Part[] {
+  if (!parts.length || parts.length >= least) return parts
+  const empty = FILL.filter((id) => !parts.some((x) => x.id === id))
+    .map((id): Part => ({ ...KINDS.find((k) => k.id === id)!, n: 0, files: listed(id) ? 0 : undefined }))
+    .slice(0, least - parts.length)
+  return [...parts.filter((x) => x.id !== 'other'), ...empty, ...parts.filter((x) => x.id === 'other')]
+}
+
 /** Part of the used space; files is empty for what isn't counted in files */
 export type Part = { id: string; label: string; n: number; files?: number; cls: string; hex: string }
 
