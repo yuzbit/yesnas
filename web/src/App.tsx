@@ -59,7 +59,7 @@ export default function App() {
     return () => clearTimeout(t)
   }, [])
 
-  useEffect(rememberMe, [me])
+  useEffect(rememberMe, [me, guide])
 
   if (!me) return null
   // Single sign-on: if already signed in, go straight back to that app
