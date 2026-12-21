@@ -51,7 +51,7 @@ const en = {
   doneSub: 'YesNAS has been written, verified, and safely ejected.',
   doneSubEject: 'YesNAS has been written and verified. Eject the drive in Finder before removing it.',
   doneNext: 'Insert the USB drive into your NAS and boot from it.',
-  doneOpen: 'Then open {link}',
+  doneOpen: 'Then open {link} or {go}',
   done: 'Done',
   back: 'Back',
   otherDrive: 'Another drive',

@@ -429,17 +429,23 @@ function Result({ ok, title, sub, more, children }: { ok?: boolean; title: strin
   )
 }
 
-// what to do with the drive, with the NAS's .local address (the name set for it, or yesnas) opening in the browser
+const GO = 'go.yesnas.com'
+
+// a link that opens in the browser
+function Out({ url, label }: { url: string; label: string }) {
+  return <a href={url} onClick={(e) => { e.preventDefault(); BrowserOpenURL(url) }}>{label}</a>
+}
+
+// what to do with the drive: the NAS's .local address (the name set for it, or yesnas), or go.yesnas.com, which finds it
+// on networks where .local names don't work
 function Next({ name }: { name?: string }) {
-  const [before, after] = t.doneOpen.split('{link}')
   const host = `${name || 'yesnas'}.local`
+  const parts = t.doneOpen.split(/(\{link\}|\{go\})/)
   return (
     <div className="next">
       {t.doneNext}
       <br />
-      {before}
-      <a href={`http://${host}`} onClick={(e) => { e.preventDefault(); BrowserOpenURL(`http://${host}`) }}>{host}</a>
-      {after}
+      {parts.map((p, i) => (p === '{link}' ? <Out key={i} url={`http://${host}`} label={host} /> : p === '{go}' ? <Out key={i} url={`https://${GO}`} label={GO} /> : p))}
     </div>
   )
 }

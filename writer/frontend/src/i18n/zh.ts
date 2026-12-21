@@ -53,7 +53,7 @@ const zh: Dict = {
   doneSub: 'YesNAS 已写入、校验通过，并已安全推出。',
   doneSubEject: 'YesNAS 已写入并校验通过。拔出前请先在访达里推出 U 盘。',
   doneNext: '把 U 盘插到 NAS 上，并从 U 盘启动。',
-  doneOpen: '然后打开 {link}',
+  doneOpen: '然后打开 {link} 或 {go}',
   done: '完成',
   back: '返回',
   otherDrive: '换一个 U 盘',
