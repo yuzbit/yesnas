@@ -238,24 +238,24 @@ def providers() -> list[str]:
     return ["CPUExecutionProvider"] if cpu_only() else all_providers()
 
 
-def onnx_session(path: Path, skip: tuple[str, ...] = ()):
+def onnx_session(path: Path, skip: tuple[str, ...] = (), cores: int = 0):
     """Load an ONNX model using the acceleration from providers() (minus those in skip); fall back to the CPU when the acceleration backend cannot handle the model."""
     import onnxruntime as ort
 
     use = [(p, provider_options(p)) for p in providers() if p not in skip]
     try:
-        return ort.InferenceSession(str(path), session_options(), providers=use)
+        return ort.InferenceSession(str(path), session_options(cores), providers=use)
     except Exception as e:  # noqa: BLE001 —— each acceleration backend raises a different exception type on error, so always fall back to the CPU
         log.warning("loading %s with %s failed (%s), falling back to CPU", use, path.name, e)
-        return ort.InferenceSession(str(path), session_options(), providers=["CPUExecutionProvider"])
+        return ort.InferenceSession(str(path), session_options(cores), providers=["CPUExecutionProvider"])
 
 
-def session_options():
+def session_options(cores: int = 0):
     """ONNX Runtime session options: a model uses at most threads() threads (by default it uses all cores, and threads compete when several models compute together)"""
     import onnxruntime as ort
 
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = threads()
+    opts.intra_op_num_threads = cores or threads()
     opts.inter_op_num_threads = 1
     # The memory pool keeps the largest block it has used and never returns it, so turn it off on machines with little memory (slightly slower)
     opts.enable_cpu_mem_arena = not small_memory()

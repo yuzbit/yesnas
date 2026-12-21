@@ -68,6 +68,13 @@ export const loadHome = () => request<Home>(`${API}/home`).then(home.set, () => 
 export const poolFolder = (p: { system?: boolean; mount: string }) => (p.system && home.get()?.places.find((x) => x.kind === 'system')?.path) || p.mount
 export const listDir = (path: string, hidden = false) => request<Listing>(`${API}?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`)
 /** Total size of all files in the folder */
+/** The size of a folder or a file; the server stops counting when signal aborts */
+export async function sizeOf(path: string, signal: AbortSignal) {
+  const res = await fetch(`${API}/size?path=${encodeURIComponent(path)}`, { signal })
+  const out = await res.json().catch(() => null)
+  if (!res.ok || !out) throw new Error(out?.error || t`Couldn't calculate size`)
+  return out as { size: number; files: number }
+}
 export const dirSize = (path: string) => request<{ size: number; files: number }>(`${API}/size?path=${encodeURIComponent(path)}`)
 
 /** Run a change; on failure show the reason and return null */
@@ -81,6 +88,10 @@ export async function act<T = object>(action: string, body: object): Promise<T |
 export const viewUrl = (path: string) => `${API}/raw?view&path=${encodeURIComponent(path)}`
 /** Thumbnails: s for lists, l for full-screen viewing */
 export const thumbUrl = (path: string, size: 's' | 'l' = 's') => `${API}/thumb?size=${size}&path=${encodeURIComponent(path)}`
+/** Videos the browser can't open as they are are played through the server (see files/Stream.tsx) */
+export const playUrl = (path: string) => `${API}/play?path=${encodeURIComponent(path)}`
+export const streamUrl = (path: string, t: number, copy: boolean) => `${API}/stream?mode=${copy ? 'copy' : 'encode'}&t=${t.toFixed(3)}&path=${encodeURIComponent(path)}`
+export const subtitleUrl = (path: string, i: number) => `${API}/subtitle?i=${i}&path=${encodeURIComponent(path)}`
 
 export function download(list: Pick<Entry, 'path' | 'name' | 'dir'>[]) {
   if (!list.length) return

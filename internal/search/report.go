@@ -24,6 +24,8 @@ func (s *Service) report(ctx context.Context) {
 	var first int
 	var recent []count // what was left over the last few minutes
 	var look faceWork
+	var known []model // the models as last read; the service restarts when settings change, and a moment without an answer isn't a stop
+	var knownAt time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -36,6 +38,11 @@ func (s *Service) report(ctx context.Context) {
 			continue
 		}
 		list, err := s.models(ctx)
+		if err == nil {
+			known, knownAt = list, time.Now()
+		} else if time.Since(knownAt) < time.Minute {
+			list, err = known, nil
+		}
 		i := slices.IndexFunc(list, func(m model) bool { return m.ID == p.Model })
 		var running []tasks.Progress
 		fetched, done, left := false, 0, 0
@@ -46,7 +53,7 @@ func (s *Service) report(ctx context.Context) {
 				running = append(running, tasks.Progress{Key: "model", Name: "Download recognition model", Detail: fmt.Sprintf("%.1f GB total", float64(m.Size)/1000), Pct: float64(g.Done) / float64(g.Total) * 100})
 			}
 		}
-		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE vec IS NOT NULL), count(*) FILTER (WHERE todo = 2) FROM search`).Scan(&done, &left); err != nil {
+		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE vec IS NOT NULL), count(*) FILTER (WHERE todo >= 2) FROM search`).Scan(&done, &left); err != nil {
 			if ctx.Err() == nil {
 				slog.Warn("search report", "err", err)
 			}

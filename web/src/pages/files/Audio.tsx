@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Icon } from '../../components/Icon'
 import { ICON } from '../../components/icons'
 import { t } from '../../lib/i18n'
+import { useAutoPlay } from '../../lib/media'
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
@@ -11,17 +12,18 @@ export function Audio({ src, onError }: { src: string; onError: () => void }) {
   const [on, setOn] = useState(false)
   const [at, setAt] = useState(0)
   const [total, setTotal] = useState(0)
+  const length = (m: HTMLAudioElement) => setTotal(Number.isFinite(m.duration) ? m.duration : 0)
+  useAutoPlay(ref, length)
   const pct = total ? (at / total) * 100 : 0
   return (
     <div className="flex items-center gap-4 px-5 py-6">
       <audio
         ref={ref}
         src={src}
-        autoPlay
         onPlay={() => setOn(true)}
         onPause={() => setOn(false)}
         onTimeUpdate={(e) => setAt(e.currentTarget.currentTime)}
-        onDurationChange={(e) => setTotal(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
+        onDurationChange={(e) => length(e.currentTarget)}
         onError={onError}
       />
       <button

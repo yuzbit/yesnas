@@ -88,7 +88,8 @@ func (s *Service) photosIn(ctx context.Context, dir, lang string) string {
 			}
 		}
 	}
-	p := filepath.Join(dir, names[0])
+	// folders YesNAS makes are named in English, whatever the language
+	p := filepath.Join(dir, "Photos")
 	if os.Mkdir(p, 0o775) != nil && !real(p) {
 		return ""
 	}

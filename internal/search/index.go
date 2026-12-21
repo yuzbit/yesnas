@@ -37,8 +37,9 @@ const (
 	maxDoc  = 64 << 20
 	minPic  = 10 << 10 // anything smaller is mostly an icon
 
-	toRead = 1
-	toLook = 2
+	toRead  = 1
+	toLook  = 2
+	toMatch = 3 // the text in it was read before; only the vector is missing, after the model changed
 )
 
 // Files is provided by the file manager.
@@ -354,6 +355,37 @@ func (s *Service) next(ctx context.Context, todo int, tried map[string]bool) (st
 	return path, mtime, err
 }
 
+// nextLook takes the next image or video to recognize; match says its text was read before.
+func (s *Service) nextLook(ctx context.Context, tried map[string]bool) (path string, mtime int64, match bool, err error) {
+	path, mtime, err = s.next(ctx, toLook, tried)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", 0, false, err
+	}
+	p, m, e := s.next(ctx, toMatch, tried)
+	if e == nil && (err != nil || m > mtime) {
+		return p, m, true, nil
+	}
+	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return "", 0, false, e
+	}
+	return path, mtime, false, err
+}
+
+// matched records only the vector and keeps the text.
+func (s *Service) matched(ctx context.Context, path string, mtime int64, vec []byte) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE search SET todo = 0, vec = $3 WHERE path = $1 AND mtime = $2`, path, mtime, vec)
+	if vec != nil {
+		s.dirty()
+	}
+	return err
+}
+
+// forget drops the vectors, since those of different models can't be compared; the text doesn't depend on the model and is kept.
+func (s *Service) forget(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE search SET todo = $1, vec = NULL WHERE vec IS NOT NULL`, toMatch)
+	return err
+}
+
 // done records the result; if the file changed in the meantime it is not recorded and is looked at again next time.
 func (s *Service) done(ctx context.Context, path string, mtime int64, todo int, body string, vec []byte) error {
 	body, norm := tidy(body)
@@ -434,6 +466,8 @@ func readPDF(ctx context.Context, path, dir string) (doc pdfDoc, err error) {
 func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base, s.find)
 	mux.HandleFunc("GET "+base+"/look", s.similar)
+	mux.HandleFunc("GET "+base+"/kinds", s.kinds)
+	mux.HandleFunc("GET "+base+"/list", s.listed)
 	mux.HandleFunc("GET "+base+"/ai", s.status)
 	mux.HandleFunc("POST "+base+"/ai", s.setup)
 	mux.HandleFunc("POST "+base+"/ai/models/{id}", s.fetchModel)

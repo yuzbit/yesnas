@@ -1,16 +1,8 @@
 package files
 
 import (
-	"context"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
-	"sync"
-	"syscall"
-	"time"
 )
 
 // These folders on the system drive belong to the system and programs, and are not classified by type
@@ -49,102 +41,15 @@ func kindOf(name string, size int64) string {
 	return ""
 }
 
-// usage counts how much each kind of file takes on each storage. It counts only when someone is looking, so drives are not kept awake all the time.
-type usage struct {
-	mu   sync.Mutex
-	busy bool
-	next time.Time
-	last map[string]map[string]int64 // mount location → type → bytes
-}
-
-// get returns the last result, and recounts in the background when it expires.
-func (u *usage) get(ctx context.Context, roots []string) (map[string]map[string]int64, bool) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	fresh := !slices.ContainsFunc(roots, func(r string) bool { return u.last[r] == nil })
-	if !u.busy && len(roots) > 0 && (!fresh || time.Now().After(u.next)) {
-		u.busy = true
-		go func() {
-			start, out := time.Now(), map[string]map[string]int64{}
-			for _, r := range roots {
-				out[r] = scan(ctx, r)
-				u.mu.Lock()
-				if ctx.Err() == nil {
-					now := map[string]map[string]int64{r: out[r]} // switch to a new one; the one being sent out must not be changed
-					for k, v := range u.last {
-						if k != r {
-							now[k] = v
-						}
-					}
-					u.last = now
-				}
-				u.mu.Unlock()
-			}
-			u.mu.Lock()
-			defer u.mu.Unlock()
-			// the more files, the longer the interval
-			u.busy, u.last, u.next = false, out, time.Now().Add(max(10*time.Minute, 60*time.Since(start)))
-		}()
+// KindPattern is the regular expression for the names of a kind's files, empty for an unknown kind. Kind still has to confirm a match by size.
+func KindPattern(kind string) string {
+	if kind == "image" { // small .raw files are camera photos
+		return `(?i)\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?|svg|arw|dng|cr2|nef|raw)$`
 	}
-	return u.last, u.busy
-}
-
-func scan(ctx context.Context, root string) map[string]int64 {
-	out := map[string]int64{}
-	st, err := os.Stat(root)
-	if err != nil {
-		return out
+	for _, k := range kinds {
+		if k.name == kind {
+			return k.re.String()
+		}
 	}
-	dev := st.Sys().(*syscall.Stat_t).Dev
-	seen := map[uint64]bool{} // a hard link counts only once
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			if d != nil && d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if d.IsDir() {
-			if p == root {
-				return nil
-			}
-			if root == "/" && slices.Contains(systemDirs, p) {
-				return fs.SkipDir
-			}
-			if i, err := d.Info(); err != nil || i.Sys().(*syscall.Stat_t).Dev != dev {
-				return fs.SkipDir
-			}
-			// hidden files and program dependencies all count as other
-			if name := d.Name(); name != trashName && (hidden(name) || name == "node_modules") {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		i, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		sys := i.Sys().(*syscall.Stat_t)
-		if sys.Nlink > 1 {
-			if seen[sys.Ino] {
-				return nil
-			}
-			seen[sys.Ino] = true
-		}
-		kind := kindOf(d.Name(), i.Size())
-		if strings.Contains(p, "/"+trashName+"/") {
-			kind = "trash"
-		}
-		if kind != "" {
-			out[kind] += sys.Blocks * 512 // actual usage; virtual drives are much smaller than they look
-		}
-		return nil
-	})
-	return out
+	return ""
 }

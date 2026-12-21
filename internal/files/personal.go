@@ -23,7 +23,13 @@ import (
 // The location defaults to /data/Personal on the system drive (a USB-stick system has no system drive and uses Personal in the storage pool that holds the system); administrators can change it in "General" to a folder in a storage pool or on the system drive.
 const personalKey = "files/personal"
 
-var defaultPersonal = filepath.Join(shares.SystemRoot, i18n.DiskPersonal) // folder name on disk
+// defaultPersonal is Personal; where an older version already made the Chinese one, that one, so the files are still found
+var defaultPersonal = func() string {
+	if old := filepath.Join(shares.SystemRoot, i18n.DiskPersonal); isDir(old) {
+		return old
+	}
+	return filepath.Join(shares.SystemRoot, "Personal")
+}()
 
 type personal struct {
 	Dir string `json:"dir"` // folder chosen by the administrator; empty means the default

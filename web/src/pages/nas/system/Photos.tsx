@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { listSettings, loadPerf, resetSetting, savePerf, saveSetting, usePhotos, type Perf, type Setting } from '../../../api/photos'
-import { Select } from '../../../components/form'
-import { SettingRow, SettingsPanel } from '../../../components/Settings'
-import { Button, Spinner, Toggle } from '../../../components/ui'
-import { prompt } from '../../../lib/confirm'
+import { Input, Select } from '../../../components/form'
+import { DialogRow, NavRow, SettingRow, SettingsPanel } from '../../../components/Settings'
+import { Dialog } from '../../../components/overlay'
+import { Button, DialogActions, Spinner, Toggle } from '../../../components/ui'
 import { attempt } from '../../../lib/http'
 import { t } from '../../../lib/i18n'
 
@@ -16,7 +16,6 @@ const WORDS: Record<string, { name: string; desc?: string; choices?: Record<stri
   },
   'auth.guest': { name: t`Guest browsing`, desc: t`Anyone can see shared photos without signing in. Not recommended when reachable from the internet` },
   'maps.online': { name: t`Online maps`, desc: t`Shows maps and place names. Photo locations are sent to the map service` },
-  'maps.source': { name: t`Map provider`, choices: { auto: { name: t`Auto`, sub: t`Amap in mainland China, OpenStreetMap elsewhere` }, amap: { name: t`Amap` }, osm: { name: 'OpenStreetMap' } } },
 }
 
 /** The settings of the Photos app, for admins */
@@ -34,26 +33,10 @@ export function Photos() {
     await attempt(work)
     await load()
   }
-  const edit = async (s: Setting) => {
-    const v = await prompt({ title: WORDS[s.key]?.name ?? s.label, label: WORDS[s.key]?.name ?? s.label, value: String(s.value), confirmText: t`Save` })
-    if (v?.trim() && v.trim() !== s.value) void save(saveSetting(s.key, v.trim()))
-  }
+  const [text, setText] = useState<Setting | null>(null)
 
   const control = (s: Setting, label: string) => {
     const choices = s.choices ?? []
-    if (s.kind !== 'choice')
-      return (
-        <>
-          {!s.is_default && (
-            <Button size="sm" variant="ghost" onClick={() => void save(resetSetting(s.key))}>
-              {t`Reset@default`}
-            </Button>
-          )}
-          <Button size="sm" onClick={() => void edit(s)}>
-            {t`Change`}
-          </Button>
-        </>
-      )
     if (choices.length === 2 && choices.every((c) => c.value === 'on' || c.value === 'off'))
       return <Toggle on={s.value === 'on'} label={label} onChange={(on) => void save(saveSetting(s.key, on ? 'on' : 'off'))} />
     return (
@@ -75,21 +58,10 @@ export function Photos() {
           list.map((s) => {
             const label = WORDS[s.key]?.name ?? s.label
             const desc = WORDS[s.key] ? WORDS[s.key].desc : s.description
+            if (s.key === 'maps.source') return null
+            if (s.kind !== 'choice') return <NavRow key={s.key} title={label} desc={desc} value={<span className="font-mono">{String(s.value)}</span>} onClick={() => setText(s)} />
             return (
-              <SettingRow
-                key={s.key}
-                title={label}
-                desc={
-                  s.kind === 'choice' ? (
-                    desc
-                  ) : (
-                    <>
-                      <span className="block font-mono">{String(s.value)}</span>
-                      {desc && <span className="mt-0.5 block">{desc}</span>}
-                    </>
-                  )
-                }
-              >
+              <SettingRow key={s.key} title={label} desc={desc}>
                 {control(s, label)}
               </SettingRow>
             )
@@ -105,6 +77,7 @@ export function Photos() {
         )}
         {list && <Workers />}
       </SettingsPanel>
+      <TextDialog s={text} onClose={() => setText(null)} save={save} />
     </>
   )
 }
@@ -129,5 +102,45 @@ function Workers() {
         className="w-40"
       />
     </SettingRow>
+  )
+}
+
+type Save = (work: Promise<unknown>) => Promise<void>
+
+/** A setting that is typed in: the value, and a way back to the default */
+function TextDialog({ s, onClose, save }: { s: Setting | null; onClose: () => void; save: Save }) {
+  const [v, setV] = useState('')
+  const [was, setWas] = useState<Setting | null>(null)
+  if (s !== was) {
+    setWas(s)
+    if (s) setV(String(s.value))
+  }
+  const label = s ? (WORDS[s.key]?.name ?? s.label) : ''
+  const go = async (work: Promise<unknown>) => (await save(work), onClose())
+  return (
+    <Dialog
+      open={!!s}
+      onClose={onClose}
+      size="sm"
+      title={label}
+      footer={
+        <DialogActions onCancel={onClose} disabled={!s || !v.trim() || v.trim() === String(s.value)} onClick={() => go(saveSetting(s!.key, v.trim()))}>
+          {t`Save`}
+        </DialogActions>
+      }
+    >
+      <div>
+        <DialogRow label={label}>
+          <Input value={v} onChange={(e) => setV(e.target.value)} aria-label={label} className="w-44 font-mono" spellCheck={false} />
+        </DialogRow>
+        {s && !s.is_default && (
+          <DialogRow label={t`Reset to default`}>
+            <Button size="sm" variant="ghost" onClick={() => void go(resetSetting(s.key))}>
+              {t`Reset@default`}
+            </Button>
+          </DialogRow>
+        )}
+      </div>
+    </Dialog>
   )
 }

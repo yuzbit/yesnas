@@ -22,11 +22,14 @@ func TestPhotosFolder(t *testing.T) {
 	}
 	zh, en := i18n.DiskPhotos, "Photos"
 
-	// named by the language chosen, else by the one given; kept when the language changes
+	// a new one is named in English whatever the language; one an older version made in Chinese is kept
 	for _, c := range []struct{ name, chosen, given, want string }{
-		{"a", "", i18n.Zh, zh}, {"b", "", i18n.En, en}, {"c", i18n.En, i18n.Zh, en}, {"d", i18n.Zh, i18n.En, zh},
+		{"a", "", i18n.Zh, en}, {"b", "", i18n.En, en}, {"c", i18n.En, i18n.Zh, en}, {"d", i18n.Zh, i18n.En, en}, {"old", i18n.En, i18n.En, zh},
 	} {
 		dir, want := mine(c.name), filepath.Join(root, c.name, c.want)
+		if c.want == zh {
+			os.Mkdir(want, 0o755)
+		}
 		lang = c.chosen
 		if got := s.photosIn(ctx, dir, c.given); got != want || !isDir(want) {
 			t.Error(c, got)

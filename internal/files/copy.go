@@ -118,15 +118,22 @@ func (s *Service) paste(ctx context.Context, paths []string, dir string, move bo
 	if distant(dir) {
 		gate.Sends()
 	}
+	gate.OnStop(func() {}) // add sees it is gone, between pieces
 	done := make(chan error, 1)
 	go func() {
 		err := s.transfer(rest, dir, move, skip, func(pct float64) {
 			step(pct)
 			gate.Wait(context.Background())
+		}, func() error {
+			if gate.Gone() {
+				return errDeleted
+			}
+			return nil
 		})
 		end(err)
 		var left *leftOut
 		switch {
+		case gate.Gone():
 		case errors.As(err, &left):
 			s.rec.Record(events.Warn, source, left.Error())
 		case err != nil:
@@ -152,7 +159,10 @@ func distant(dir string) bool {
 	return slices.Contains([]uint32{unix.SMB2_SUPER_MAGIC, unix.CIFS_SUPER_MAGIC, unix.NFS_SUPER_MAGIC, unix.FUSE_SUPER_MAGIC}, uint32(st.Type))
 }
 
-func (s *Service) transfer(paths []string, dir string, move bool, skip func(string) bool, step func(float64)) error {
+// errDeleted ends a copy or move deleted from the task list; a piece already in place is kept, as with any failure
+var errDeleted = errors.New("Deleted")
+
+func (s *Service) transfer(paths []string, dir string, move bool, skip func(string) bool, step func(float64), halt func() error) error {
 	// a copy goes on past what it can't read; a move stays all or nothing, as the original is deleted afterwards
 	var left *leftOut
 	if !move {
@@ -170,12 +180,13 @@ func (s *Service) transfer(paths []string, dir string, move bool, skip func(stri
 		return errors.New("Not enough space")
 	}
 	last := time.Now()
-	add := func(n int) {
+	add := func(n int) error {
 		got += int64(n)
 		if total > 0 && time.Since(last) > time.Second {
 			last = time.Now()
 			step(min(99, float64(got)/float64(total)*100))
 		}
+		return halt()
 	}
 	for _, p := range paths {
 		// a folder being copied can be seen filling up; a single file, or anything being moved, appears only once complete
@@ -220,7 +231,7 @@ func (s *Service) transfer(paths []string, dir string, move bool, skip func(stri
 
 // fill copies a folder straight into its place. Each file arrives under a temporary name at the top of the new folder, so
 // none shows up half written. If the copy stops, what had arrived stays.
-func (s *Service) fill(from, dir string, skip func(string) bool, left *leftOut, add func(int)) error {
+func (s *Service) fill(from, dir string, skip func(string) bool, left *leftOut, add func(int) error) error {
 	to := vacant(filepath.Join(dir, filepath.Base(from)))
 	part := filepath.Join(to, partName+newID())
 	s.copying(part, true)
@@ -257,12 +268,12 @@ func weigh(path string, skip func(string) bool, lenient bool) (n int64, err erro
 // clone copies a file or a whole folder, keeping permissions and modification times; links are copied as links.
 // Folders inside that skip says yes to are left out. An item inside that can't be read is noted in left and passed over;
 // with left nil, or when it is from itself that can't be read, the whole thing fails.
-func clone(from, to string, skip func(string) bool, left *leftOut, add func(int)) error {
+func clone(from, to string, skip func(string) bool, left *leftOut, add func(int) error) error {
 	return cloneVia("", from, to, skip, left, add)
 }
 
 // cloneVia is clone where, with part set, each file is written there first and takes its name once it is whole.
-func cloneVia(part, from, to string, skip func(string) bool, left *leftOut, add func(int)) error {
+func cloneVia(part, from, to string, skip func(string) bool, left *leftOut, add func(int) error) error {
 	st, err := os.Lstat(from)
 	if err != nil {
 		return &unread{plain(err), err}
@@ -342,7 +353,7 @@ func keep(to string, st fs.FileInfo) {
 	_ = os.Chtimes(to, time.Time{}, st.ModTime())
 }
 
-func copyFile(from, to string, add func(int)) error {
+func copyFile(from, to string, add func(int) error) error {
 	in, err := steady.Open(from)
 	if err != nil {
 		return &unread{err, err}
@@ -355,7 +366,10 @@ func copyFile(from, to string, add func(int)) error {
 	// copy piece by piece so progress can be reported; on the same storage the file system shares the data directly
 	for {
 		n, e := io.CopyN(out, in, 16<<20)
-		add(int(n))
+		if err := add(int(n)); err != nil {
+			out.Close()
+			return err
+		}
 		if e == io.EOF {
 			break
 		}

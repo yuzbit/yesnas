@@ -58,11 +58,17 @@ CLIP_REPOS = {
     "chinese-clip-vit-b-16": "OFA-Sys/chinese-clip-vit-base-patch16",
 }
 
+# Models that exist only as an ONNX build: model ID → repository on Hugging Face. Clipstral (Mistral AI, Apache 2.0) understands text in every language; 1024 dimensions
+ONNX_ONLY = {"clipstral-1b": "i-dj/clipstral-onnx"}
+
+CLIP_MODELS = [*ONNX_ONLY, *CLIP_REPOS]
+
 # CATALOG lists the models shown in the web settings: size is the approximate download size (MB); the actual size applies when downloading
 CATALOG = [
     {"id": "antelopev2", "kind": "face", "label": "Face recognition · High accuracy", "size_mb": 344},
     {"id": "buffalo_l", "kind": "face", "label": "Face recognition · Standard", "size_mb": 281},
     {"id": "chinese-clip-vit-h-14", "kind": "clip", "label": "Semantic search · High accuracy (H/14)", "size_mb": 3900},
+    {"id": "clipstral-1b", "kind": "clip", "label": "Semantic search · Multilingual (Clipstral 1B)", "size_mb": 2520},
     {"id": "chinese-clip-vit-l-14", "kind": "clip", "label": "Semantic search · Balanced (L/14)", "size_mb": 1630},
     {"id": "chinese-clip-vit-b-16", "kind": "clip", "label": "Semantic search · Lightweight (B/16)", "size_mb": 750},
 ]
@@ -70,7 +76,7 @@ CATALOG = [
 # Download progress: model ID → {"state": downloading / done / error, "done": bytes downloaded, "total": total bytes, "error": error message}
 _progress: dict[str, dict] = {}
 _progress_lock = threading.Lock()
-_download_locks: dict[str, threading.Lock] = {name: threading.Lock() for name in [*INSIGHTFACE_PACKS, *CLIP_REPOS]}
+_download_locks: dict[str, threading.Lock] = {name: threading.Lock() for name in [*INSIGHTFACE_PACKS, *CLIP_MODELS]}
 
 
 def progress(name: str) -> dict | None:
@@ -88,7 +94,7 @@ def downloaded(name: str) -> bool:
     if name in INSIGHTFACE_PACKS:
         target = MODEL_DIR / name
         return target.is_dir() and any(target.glob("*.onnx"))
-    if name in CLIP_REPOS:
+    if name in CLIP_MODELS:
         # the ONNX build is enough; with PyTorch installed the original works too
         return has_onnx(name) or (has_torch() and has_hf(name))
     raise KeyError(name)
@@ -275,7 +281,7 @@ def forget_endpoint() -> None:
 def onnx_base(name: str) -> str:
     if ONNX_URL:
         return f"{ONNX_URL}/{name}"
-    return f"{endpoint()}/{ONNX_REPO}/resolve/main/{name}"
+    return f"{endpoint()}/{ONNX_ONLY.get(name, ONNX_REPO)}/resolve/main/{name}"
 
 
 def onnx_dir(name: str) -> Path:

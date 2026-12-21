@@ -23,6 +23,7 @@ import (
 	"yesnas/internal/httpx"
 	"yesnas/internal/i18n"
 	"yesnas/internal/steady"
+	"yesnas/internal/storage"
 	"yesnas/internal/sys"
 )
 
@@ -82,6 +83,8 @@ func (s *Service) Routes(mux *http.ServeMux) {
 			// the system drive comes from sharing without a kind; its root is / (Root isn't sent to the page)
 			if k := places[i].Kind; k == "home" || k == "system" || k == "snap" || places[i].Root == "/" {
 				places[i].Name = i18n.R(r, places[i].Name)
+			} else { // a pool the system named, such as the one made at install, reads the same as in Storage
+				places[i].Name = storage.PoolName(i18n.Lang(r), places[i].Name)
 			}
 		}
 		own := s.ensureMine(ctx, i18n.Lang(r))
@@ -148,6 +151,10 @@ func (s *Service) Routes(mux *http.ServeMux) {
 		send(w, r, paths, !q.Has("view"), s.skipper(r.Context()))
 	})
 	mux.HandleFunc("GET "+base+"/thumb", s.thumb)
+	mux.HandleFunc("GET "+base+"/length", s.length)
+	mux.HandleFunc("GET "+base+"/play", s.play)
+	mux.HandleFunc("GET "+base+"/stream", s.stream)
+	mux.HandleFunc("GET "+base+"/subtitle", s.subtitle)
 	mux.HandleFunc("GET "+base+"/text", func(w http.ResponseWriter, r *http.Request) {
 		s.read(func(p string) (any, error) {
 			t, err := readText(p)
@@ -177,17 +184,6 @@ func (s *Service) Routes(mux *http.ServeMux) {
 			return
 		}
 		httpx.JSON(w, map[string]any{"size": size, "files": files})
-	})
-	// how much each kind of file takes on each local storage; busy means counting is still going on
-	mux.HandleFunc("GET "+base+"/usage", func(w http.ResponseWriter, r *http.Request) {
-		roots := []string{}
-		for _, p := range s.shares.Places() {
-			if p.Root != "" {
-				roots = append(roots, p.Root)
-			}
-		}
-		used, busy := s.usage.get(context.WithoutCancel(r.Context()), roots)
-		httpx.JSON(w, map[string]any{"used": used, "busy": busy})
 	})
 	// share link, no login needed; checked again each time as the person who made it
 	mux.HandleFunc("GET /s/{token}", func(w http.ResponseWriter, r *http.Request) {

@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	_ "github.com/lib/pq"
+
+	"yesnas/internal/files"
 )
 
 func put(t *testing.T, name string, b []byte) string {
@@ -69,6 +71,11 @@ func TestSame(t *testing.T) {
 	}
 }
 
+// somewhere is a NAS whose only storage is everything.
+type somewhere struct{ Files }
+
+func (somewhere) Everywhere() []files.Place { return []files.Place{{Path: ""}} }
+
 // TestTwin needs a database: YESNAS_TEST_DB=postgres:///name?host=/var/run/postgresql. It only uses a temporary table.
 func TestTwin(t *testing.T) {
 	url := os.Getenv("YESNAS_TEST_DB")
@@ -113,5 +120,28 @@ func TestTwin(t *testing.T) {
 		if _, _, ok, err := s.twin(ctx, p); ok || err != nil {
 			t.Fatal(p, ok, err)
 		}
+	}
+
+	// after the model changes the text stays, and the newest goes first whichever kind it is
+	s.files = somewhere{}
+	if err := s.forget(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE search SET mtime = CASE path WHEN $1 THEN 5 WHEN $2 THEN 9 ELSE 1 END`, seen, other); err != nil {
+		t.Fatal(err)
+	}
+	if p, m, match, err := s.nextLook(ctx, nil); p != other || m != 9 || match || err != nil {
+		t.Fatal("the newest first", p, m, match, err)
+	}
+	if p, m, match, err := s.nextLook(ctx, map[string]bool{other: true}); p != seen || m != 5 || !match || err != nil {
+		t.Fatal("then the one whose text was read", p, m, match, err)
+	}
+	if err := s.matched(ctx, seen, 5, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	var todo int
+	var body, vec string
+	if err := db.QueryRow(`SELECT todo, body, vec FROM search WHERE path = $1`, seen).Scan(&todo, &body, &vec); err != nil || todo != 0 || body != "Some Text" || vec != "new" {
+		t.Fatal("the text is kept", todo, body, vec, err)
 	}
 }

@@ -3,11 +3,10 @@ import { loadPerf, type Perf, usePhotos } from '../../../api/photos'
 import { ai, changeModel, installDriver, loadAi, saveAi, type Ai } from '../../../api/search'
 import { power } from '../../../api/system'
 import { WHEN, whenAt, whenText } from '../../../components/TaskControls'
-import { SettingRow, SettingsPanel } from '../../../components/Settings'
+import { NavRow, SettingRow, SettingsPanel } from '../../../components/Settings'
 import { Select } from '../../../components/form'
 import { Dialog } from '../../../components/overlay'
-import { ICON } from '../../../components/icons'
-import { Button, IconButton, Toggle } from '../../../components/ui'
+import { Button, Dot, Toggle } from '../../../components/ui'
 import { cn } from '../../../lib/cn'
 import { confirm } from '../../../lib/confirm'
 import { useMinute, usePoll } from '../../../lib/hooks'
@@ -17,9 +16,10 @@ import { aboutText } from '../../../api/tasks'
 
 // need is the memory seen (MB): a machine with 8 GB has about 7 GB after subtracting the GPU's share
 const MODELS = [
-  { id: 'chinese-clip-vit-b-16', name: t`Light@scan`, full: 'Chinese-CLIP ViT-B/16', need: 0, mem: t`Under 8 GB memory` },
-  { id: 'chinese-clip-vit-l-14', name: t`Balanced`, full: 'Chinese-CLIP ViT-L/14', need: 6_000, mem: t`8 GB+ memory` },
-  { id: 'chinese-clip-vit-h-14', name: t`High accuracy`, full: 'Chinese-CLIP ViT-H/14', need: 14_000, mem: t`16 GB+ memory` },
+  { id: 'clipstral-1b', name: t`Multilingual`, full: 'Clipstral 1B', need: 6_000, mem: t`8 GB+ memory` },
+  { id: 'chinese-clip-vit-b-16', name: t`Chinese · Light`, full: 'Chinese-CLIP ViT-B/16', need: 0, mem: t`Under 8 GB memory` },
+  { id: 'chinese-clip-vit-l-14', name: t`Chinese · Balanced`, full: 'Chinese-CLIP ViT-L/14', need: 6_000, mem: t`8 GB+ memory` },
+  { id: 'chinese-clip-vit-h-14', name: t`Chinese · High accuracy`, full: 'Chinese-CLIP ViT-H/14', need: 14_000, mem: t`16 GB+ memory` },
 ]
 const NAMES: Record<string, string> = {
   ...Object.fromEntries(MODELS.map((m) => [m.id, t`Photo search` + ' · ' + m.name])),
@@ -30,7 +30,7 @@ const FULL: Record<string, string> = { ...Object.fromEntries(MODELS.map((m) => [
 const gb = (mb: number) => (mb < 1000 ? `${mb} MB` : `${+(mb / 1000).toFixed(1)} GB`)
 /** What a model does, then its own name */
 const named = (id: string, text: string) => [text, FULL[id]].filter(Boolean).join(' · ')
-const best = (a: Ai) => MODELS.findLast((m) => a.memory >= m.need)!.id
+const best = (a: Ai) => MODELS.find((m) => a.memory >= m.need)!.id
 
 /** Recognize text and content in images for search; the Photos app uses it too, see internal/webapps/engine.go */
 export function SmartLook() {
@@ -44,13 +44,27 @@ export function SmartLook() {
   const [starting, setStarting] = useState(false)
   const d = a?.driver
   const [asked, setAsked] = useState('') // the model a click is working on
+  const [shelf, setShelf] = useState(false)
   const face = a?.models.find((m) => m.id === a.face)
   const [faces, setFaces] = useState<Perf['faces']>()
   const asks = !!photos && !!face?.downloaded
-  usePoll(() => void (asks && loadPerf().then((p) => setFaces(p.faces), () => {})), 5000, asks)
+  usePoll(
+    () =>
+      void (
+        asks &&
+        loadPerf().then(
+          (p) => setFaces(p.faces),
+          () => {},
+        )
+      ),
+    5000,
+    asks,
+  )
   const finds = asks && !!faces // the Photos app looks for faces, and can stop
   const fetching = face?.progress?.state === 'downloading' ? face.progress : null
-  const spare = a?.models.filter((m) => m.downloaded && m.id !== a.model && m.id !== a.face) ?? []
+  // in use first, then the rest
+  const held = (a?.models.filter((m) => m.downloaded) ?? []).sort((x, y) => +(y.id === a?.model || y.id === a?.face) - +(x.id === a?.model || x.id === a?.face))
+  const total = gb(held.reduce((n, m) => n + m.size_mb, 0))
   const quick = busy || !!d?.busy || !!fetching
   usePoll(loadAi, quick ? 2000 : 5000, quick)
   const size = (id: string) => gb(a?.models.find((m) => m.id === id)?.size_mb ?? 0)
@@ -141,94 +155,133 @@ export function SmartLook() {
   }
 
   return (
-    <SettingsPanel id="sys-ai" title={t`Smart recognition`}>
-      <SettingRow title={t`Recognize images`} desc={state()}>
-        {/* buttons stay while they work, with a spinner and what they are doing */}
-        {a?.state === 'none' && (
-          <Button size="sm" loading={busy} onClick={() => (setPick(a.model || best(a)), setPicking(true))}>
-            {busy ? t`Installing` : t`Install`}
-          </Button>
+    <>
+      <SettingsPanel id="sys-ai" title={t`Recognition tasks`}>
+        <SettingRow title={t`Image recognition`} desc={state()}>
+          {/* buttons stay while they work, with a spinner and what they are doing */}
+          {a?.state === 'none' && (
+            <Button size="sm" loading={busy} onClick={() => (setPick(a.model || best(a)), setPicking(true))}>
+              {busy ? t`Installing` : t`Install`}
+            </Button>
+          )}
+          {(a?.state === 'stopped' || starting) && (
+            <Button size="sm" loading={starting} onClick={() => void start()}>
+              {starting ? t`Starting` : t`Start`}
+            </Button>
+          )}
+          {a?.state === 'on' && <Toggle on={!a.off} label={t`Recognize images`} onChange={(on) => void saveAi({ off: !on })} />}
+        </SettingRow>
+        {a?.state === 'on' && finds && (
+          <SettingRow title={t`Face recognition`} desc={faceWork()}>
+            <Toggle on={a.faces} label={t`Recognize faces`} onChange={(on) => void saveAi({ faces: on })} />
+          </SettingRow>
         )}
-        {(a?.state === 'stopped' || starting) && (
-          <Button size="sm" loading={starting} onClick={() => void start()}>
-            {starting ? t`Starting` : t`Start`}
-          </Button>
-        )}
-        {a?.state === 'on' && <Toggle on={!a.off} label={t`Recognize images`} onChange={(on) => void saveAi({ off: !on })} />}
-      </SettingRow>
+      </SettingsPanel>
       {a?.state === 'on' && (
         <>
-          {finds && (
-            <SettingRow title={t`Recognize faces`} desc={faceWork()}>
-              <Toggle on={a.faces} label={t`Recognize faces`} onChange={(on) => void saveAi({ faces: on })} />
-            </SettingRow>
-          )}
-          <SettingRow title={t`Schedule`} desc={idle ? t`Paused. Won't start automatically` : whenText(a.when)}>
-            <Select
-              size="sm"
-              label={t`Schedule`}
-              value={a.when}
-              onChange={(when) => void saveAi(idle ? { when, off: false } : { when })}
-              options={[...WHEN.map(({ id, name }) => ({ id, name })), ...(whenAt(a.when) ? [{ id: a.when, name: t`Custom` }] : [])]}
-              className="w-32"
-            />
-          </SettingRow>
-          <SettingRow title={t`Acceleration`} desc={accel()}>
-            {a.gpu && (
+          <SettingsPanel title={t`Run settings`}>
+            <SettingRow title={t`Schedule`} desc={idle ? t`Paused. Won't start automatically` : whenText(a.when)}>
               <Select
                 size="sm"
-                label={t`Acceleration`}
-                value={a.use === 'cpu' ? 'cpu' : 'gpu'}
-                onChange={(use) => void saveAi({ use }, use === 'cpu' ? t`Recognizing with the CPU` : t`Recognizing with the graphics card`)}
-                options={[
-                  { id: 'gpu', name: 'GPU' },
-                  { id: 'cpu', name: 'CPU' },
-                ]}
-                className="w-24"
+                label={t`Schedule`}
+                value={a.when}
+                onChange={(when) => void saveAi(idle ? { when, off: false } : { when })}
+                options={[...WHEN.map(({ id, name }) => ({ id, name })), ...(whenAt(a.when) ? [{ id: a.when, name: t`Custom` }] : [])]}
+                className="w-32"
               />
-            )}
-            {d && d.kept && !d.restart && (
-              <Button size="sm" loading={d.busy} onClick={() => void getDriver()}>
-                {d.busy ? t`Installing` : t`Download driver`}
-              </Button>
-            )}
-            {d?.restart && (
-              <Button size="sm" onClick={() => void power('reboot')}>
-                {t`Restart`}
-              </Button>
-            )}
-          </SettingRow>
-          <SettingRow title={t`Model@ai`} desc={`${named(a.model, t`Finds photos from a description`)} · ${t`Larger models are more accurate but use more memory`}`}>
-            <Select
-              size="sm"
-              label={t`Model@ai`}
-              value={a.model}
-              onChange={(m) => void change(m)}
-              options={MODELS.map((m) => ({ id: m.id, name: m.name, sub: `${m.full.replace('Chinese-CLIP ', '')} · ${m.mem}`, hint: size(m.id) }))}
-              className="w-52"
-            />
-          </SettingRow>
-          {face && (
-            <SettingRow title={t`Face model`} desc={named(face.id, faceState())}>
-              {face.downloaded ? (
-                <span className="-mr-2 flex items-center gap-1 text-xs text-sub">
-                  {photos && a.faces ? t`In use` : t`Downloaded@ai`}
-                  <IconButton size="sm" label={t`Delete ${t`Face model`}`} d={ICON.trash} danger disabled={asked === face.id} onClick={() => void remove(face.id)} />
-                </span>
-              ) : (
-                <Button size="sm" loading={!!fetching || asked === face.id} onClick={() => void models(face.id, 'POST')}>
-                  {t`Download ${size(face.id)}`}
+            </SettingRow>
+            <SettingRow title={t`Hardware acceleration`} desc={accel()}>
+              {a.gpu && (
+                <Select
+                  size="sm"
+                  label={t`Acceleration`}
+                  value={a.use === 'cpu' ? 'cpu' : 'gpu'}
+                  onChange={(use) => void saveAi({ use }, use === 'cpu' ? t`Recognizing with the CPU` : t`Recognizing with the graphics card`)}
+                  options={[
+                    { id: 'gpu', name: 'GPU' },
+                    { id: 'cpu', name: 'CPU' },
+                  ]}
+                  className="w-24"
+                />
+              )}
+              {d && d.kept && !d.restart && (
+                <Button size="sm" loading={d.busy} onClick={() => void getDriver()}>
+                  {d.busy ? t`Installing` : t`Download driver`}
+                </Button>
+              )}
+              {d?.restart && (
+                <Button size="sm" onClick={() => void power('reboot')}>
+                  {t`Restart`}
                 </Button>
               )}
             </SettingRow>
-          )}
-          {spare.map((m) => (
-            <SettingRow key={m.id} title={NAMES[m.id] ?? m.id} desc={named(m.id, t`Model not in use, ${size(m.id)}`)}>
-              <Button size="sm" loading={asked === m.id} onClick={() => void remove(m.id)}>
-                {t`Delete`}
-              </Button>
+          </SettingsPanel>
+          <SettingsPanel title={t`Models@ai`}>
+            <SettingRow title={t`Photo search model`} desc={[FULL[a.model], size(a.model)].join(' · ')}>
+              <Select
+                size="sm"
+                label={t`Model@ai`}
+                value={a.model}
+                onChange={(m) => void change(m)}
+                options={MODELS.map((m) => ({ id: m.id, name: m.name, sub: `${m.full.replace('Chinese-CLIP ', '')} · ${m.mem} · ${size(m.id)}` }))}
+                className="w-40"
+              />
             </SettingRow>
-          ))}
+            {face &&
+              (face.downloaded ? (
+                <NavRow title={t`Face model`} desc={[FULL[face.id], size(face.id)].join(' · ')} value={photos && a.faces ? t`In use` : t`Downloaded@ai`} onClick={() => setShelf(true)} />
+              ) : (
+                <SettingRow title={t`Face model`} desc={named(face.id, faceState())}>
+                  <Button size="sm" loading={!!fetching || asked === face.id} onClick={() => void models(face.id, 'POST')}>
+                    {t`Download ${size(face.id)}`}
+                  </Button>
+                </SettingRow>
+              ))}
+            {held.length > 0 && <NavRow title={t`Downloaded models`} desc={t`${held.length} models`} value={total} onClick={() => setShelf(true)} />}
+          </SettingsPanel>
+          {/* every model on disk, how big it is, and a way to free the space; the search model in use can't be deleted */}
+          <Dialog
+            open={shelf}
+            onClose={() => setShelf(false)}
+            size="sm"
+            title={t`Downloaded models`}
+            footer={
+              <Button variant="primary" onClick={() => setShelf(false)}>
+                {t`Done`}
+              </Button>
+            }
+          >
+            <div className="-mt-1 mb-3 flex items-baseline justify-between gap-4 text-sm text-sub">
+              <span>{t`${held.length} models`}</span>
+              <span>
+                {t`Total used`} <span className="text-ink">{total}</span>
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {held.map((m) => {
+                const used = m.id === a.model || (m.id === a.face && photos && a.faces)
+                return (
+                  <div key={m.id} className="flex min-h-[56px] items-center gap-3 rounded-lg bg-tint/[0.04] px-3.5 py-2.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm">{NAMES[m.id] ?? m.id}</div>
+                      <div className="mt-0.5 truncate text-xs text-sub">{[FULL[m.id], size(m.id)].filter(Boolean).join(' · ')}</div>
+                    </div>
+                    {used && (
+                      <span className="flex shrink-0 items-center gap-1.5 text-xs text-ok">
+                        <Dot tone="ok" />
+                        {t`In use`}
+                      </span>
+                    )}
+                    {m.id !== a.model && (
+                      <Button size="sm" variant="ghost" loading={asked === m.id} onClick={() => void remove(m.id)}>
+                        {t`Delete`}
+                      </Button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </Dialog>
         </>
       )}
       <Dialog
@@ -236,7 +289,7 @@ export function SmartLook() {
         onClose={() => setPicking(false)}
         size="sm"
         title={t`Choose model`}
-        desc={t`Larger models are more accurate but use more memory. You can change this later.`}
+        desc={t`Multilingual understands descriptions in any language. You can change this later.`}
         footer={
           <>
             <Button onClick={() => setPicking(false)}>{t`Cancel`}</Button>
@@ -270,6 +323,6 @@ export function SmartLook() {
             ))}
         </div>
       </Dialog>
-    </SettingsPanel>
+    </>
   )
 }

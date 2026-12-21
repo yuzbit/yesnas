@@ -124,15 +124,15 @@ type Service struct {
 	// Lang is the language a user chose; empty if they didn't. It names their photos folder
 	Lang func(ctx context.Context, name string) string
 
-	store  *settings.Store
-	shares Shares
-	rec    Recorder
-	jobs   Jobs
-	home   string
-	exe    string // the folder this program is in
-	thumbs *thumbs
-	up     *uploads
-	usage  usage
+	store   *settings.Store
+	shares  Shares
+	rec     Recorder
+	jobs    Jobs
+	home    string
+	exe     string // the folder this program is in
+	thumbs  *thumbs
+	up      *uploads
+	lengths lengths
 
 	mu       sync.Mutex // do not hold it while reading or writing files: a cloud drive may take a very long time to answer
 	doc      doc
@@ -147,7 +147,7 @@ func New(ctx context.Context, p *settings.Store, s Shares, r Recorder, j Jobs) (
 		return nil, err
 	}
 	exe, _ := os.Executable()
-	svc := &Service{store: p, shares: s, rec: r, jobs: j, home: home, exe: filepath.Dir(exe), thumbs: newThumbs(), Changed: func() {}}
+	svc := &Service{store: p, shares: s, rec: r, jobs: j, home: home, exe: filepath.Dir(exe), thumbs: newThumbs(), lengths: lengths{slot: make(chan struct{}, 2)}, Changed: func() {}}
 	svc.up = newUploads(p, j, func(ctx context.Context, path string) {
 		svc.touch(ctx, path)
 		svc.Changed()

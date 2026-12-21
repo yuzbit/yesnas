@@ -126,5 +126,11 @@ func init() {
 		"AMD GPU · ROCm":                                     "AMD 显卡 · ROCm",
 		"Apple silicon · CoreML":                             "Apple 芯片 · CoreML",
 		"Intel GPU · OpenVINO":                               "Intel 显卡 · OpenVINO",
+		"Not a video or audio file":                          "不是视频或音频文件",
+		"Couldn't read this video":                           "无法读取这个视频",
+		"Too many videos are playing. Try again later":       "正在播放的视频太多，请稍后再试",
+		"Couldn't read these subtitles":                      "无法读取这条字幕",
+		"Unknown file type":                                  "未知的文件类型",
+		"Couldn't load files":                                "加载文件失败",
 	})
 }

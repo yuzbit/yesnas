@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Highlight } from '../components/Highlight'
 import { useCan, useEdit } from '../api/access'
 import { DataTable, type Column } from '../components/DataTable'
 import { Checkbox, Field, Input, SearchInput, Select } from '../components/form'
@@ -264,6 +265,9 @@ export function Files() {
   }, [place, cwd])
   const picked = entries.filter((e) => sel.has(idOf(e)))
   const ids = picked.map(idOf)
+  // a storage, a shared folder or one that holds them can't be moved, renamed or deleted; the server refuses too
+  const fixed = (e: Entry) => e.shared || [...(h?.places ?? []), ...(h?.shared ?? [])].some((x) => x.path === e.path || x.path.startsWith(`${e.path}/`))
+  const stuck = picked.some(fixed)
   const clear = () => (setSel(new Set()), setChoosing(false))
   const take = (list: Entry[], move: boolean) => (clipboard.set({ paths: list.map((e) => e.path), move }), clear())
 
@@ -272,7 +276,7 @@ export function Files() {
   keys.current = (e) => {
     if (backup || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || document.querySelector('[role=dialog]') || (e.target as HTMLElement).closest?.('input, textarea, select')) return
     const k = e.key.toLowerCase()
-    if ((k === 'c' || k === 'x') && picked.length && place !== 'trash' && !getSelection()?.toString()) take(picked, k === 'x')
+    if ((k === 'c' || (k === 'x' && !stuck)) && picked.length && place !== 'trash' && !getSelection()?.toString()) take(picked, k === 'x')
     else if (k === 'v' && clip && canWrite) void paste(cwd)
     else if (k === 'a' && !atTop && entries.length) setSel(new Set(entries.map(idOf)))
     else return
@@ -430,15 +434,14 @@ export function Files() {
       : [
           { label: t`Open`, icon: KIND_ICON[kindOf(e)], onSelect: () => open(e) },
           { label: t`Copy`, icon: ICON.copy, onSelect: () => take(sel.has(idOf(e)) ? picked : [e], false) },
-          { label: t`Move`, icon: ICON.external, onSelect: () => take(sel.has(idOf(e)) ? picked : [e], true) },
+          ...((sel.has(idOf(e)) ? stuck : fixed(e)) ? [] : [{ label: t`Move`, icon: ICON.external, onSelect: () => take(sel.has(idOf(e)) ? picked : [e], true) }]),
           { label: t`Download`, icon: ICON.download, onSelect: () => download([e]) },
           ...(e.dir && !atTop ? [{ label: t`Calculate size`, icon: ICON.disk, safe: true, onSelect: () => void countSize(e) }] : []),
           { label: t`Copy share link`, icon: ICON.link, onSelect: () => void shareLink(e) },
           ...(e.link ? [{ label: t`Stop sharing@link`, icon: ICON.link, onSelect: () => void stopLink({ path: e.path }) }] : []),
-          { label: t`Rename`, icon: ICON.edit, onSelect: () => setNaming({ mode: 'rename', entry: e }) },
+          ...(fixed(e) ? [] : [{ label: t`Rename`, icon: ICON.edit, onSelect: () => setNaming({ mode: 'rename', entry: e }) }]),
           { label: e.starred ? t`Remove from Favorites` : t`Favorites`, icon: ICON.star, safe: true, onSelect: () => void star([e], !e.starred) },
-          { divider: true },
-          { label: t`Move to Trash`, icon: ICON.trash, danger: true, onSelect: () => void trash([e]) },
+          ...(fixed(e) ? [] : [{ divider: true } as const, { label: t`Move to Trash`, icon: ICON.trash, danger: true, onSelect: () => void trash([e]) }]),
         ]
 
   const newMenu: MenuItem[] = [
@@ -486,8 +489,8 @@ export function Files() {
       cell: (e) => (
         <div className="flex min-w-0 items-center gap-3">
           <span className={cn('size-8 shrink-0', e.hidden && 'opacity-50')}>{doing.has(idOf(e)) ? <Busy /> : <FileThumb key={e.path} e={e} live={place !== 'trash'} small />}</span>
-          <span className="min-w-0">
-            <span className={cn('block truncate text-sm max-md:text-[17px]', e.hidden && 'text-sub')}>{e.name}</span>
+          <span className="min-w-0" data-tip={e.name}>
+            <span className={cn('pointer-events-none block truncate text-sm max-md:text-[17px]', e.hidden && 'text-sub')}><Highlight text={e.name} q={q} /></span>
             <span className="mt-0.5 block truncate text-xs max-md:text-[13px] text-sub sm:hidden">
               {[meta(e), !atTop && ago(place === 'trash' ? (e.deleted ?? e.modified) : e.modified)].filter(Boolean).join(' · ')}
             </span>
@@ -503,6 +506,7 @@ export function Files() {
       sort: by('modified'),
       width: '128px',
       show: 'md',
+      resizable: true,
       cell: (e) => <span className="text-[13px] text-sub">{!atTop && ago(place === 'trash' ? (e.deleted ?? e.modified) : e.modified)}</span>,
     },
     {
@@ -511,6 +515,7 @@ export function Files() {
       sort: by('kind'),
       width: atTop ? '96px' : '64px',
       show: 'sm',
+      resizable: true,
       cell: (e) => <span className="text-[13px] whitespace-nowrap text-sub">{atTop ? storeType(e.path) : typeOf(e)}</span>,
     },
     {
@@ -520,6 +525,7 @@ export function Files() {
       width: '104px',
       align: 'right',
       show: 'sm',
+      resizable: true,
       cell: (e) => (sizes[e.path] === null ? <Spinner size={14} className="ml-auto text-sub" /> : <span className="font-mono text-xs whitespace-nowrap text-sub">{meta(e)}</span>),
     },
     { key: 'act', header: <span className="sr-only">{t`Actions`}</span>, width: '32px', align: 'right', cell: (e) => <Menu label={t`More actions for ${e.name}`} items={rowMenu(e)} /> },
@@ -676,9 +682,9 @@ export function Files() {
                         disabled={last}
                         title={c.name}
                         onClick={() => (c.place ? go(c.place) : enter(c.path))}
-                        className={cn('min-w-0 truncate rounded-md px-1.5 py-1', last ? 'cursor-default font-medium text-ink' : 'max-w-48 text-sub hover:bg-tint/[0.05] hover:text-ink')}
+                        className={cn('min-w-0 rounded-md px-1.5 py-1', last ? 'cursor-default font-medium text-ink' : 'max-w-48 text-sub hover:bg-tint/[0.05] hover:text-ink')}
                       >
-                        {c.name}
+                        <span className="pointer-events-none block truncate">{c.name}</span>
                       </button>
                     ) : (
                       <Menu
@@ -798,6 +804,7 @@ export function Files() {
                   columns={columns}
                   rows={rows}
                   rowKey={idOf}
+                  resize="files"
                   rowClassName={(e) => cn('max-md:border-t-0 max-md:min-h-16', doing.has(idOf(e)) && 'pointer-events-none text-mute')}
                   dense
                   rowMenu={atTop ? undefined : rowMenu}
@@ -825,7 +832,7 @@ export function Files() {
                           <span className="flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-md bg-tint/[0.03]">
                             {doing.has(idOf(e)) ? <Busy /> : <FileThumb key={e.path} e={e} live={place !== 'trash'} />}
                           </span>
-                          <span className={cn('mt-2.5 block truncate text-[13px]', e.hidden && 'text-sub')}>{e.name}</span>
+                          <span className={cn('mt-2.5 block truncate text-[13px]', e.hidden && 'text-sub')}><Highlight text={e.name} q={q} /></span>
                           <span className="mt-0.5 block font-mono text-[11px] text-mute">{meta(e)}</span>
                         </button>
                         {!atTop && (
@@ -896,9 +903,11 @@ export function Files() {
                     <Button size="sm" variant="ghost" icon={ICON.copy} onClick={() => take(picked, false)}>
                       {t`Copy`}
                     </Button>
-                    <Button size="sm" variant="ghost" icon={ICON.external} onClick={() => take(picked, true)}>
-                      {t`Move`}
-                    </Button>
+                    {!stuck && (
+                      <Button size="sm" variant="ghost" icon={ICON.external} onClick={() => take(picked, true)}>
+                        {t`Move`}
+                      </Button>
+                    )}
                   </>
                 )}
                 <Button size="sm" variant="ghost" icon={ICON.download} onClick={() => download(picked)}>
@@ -910,7 +919,7 @@ export function Files() {
                 <Button size="sm" variant="ghost" icon={ICON.star} onClick={() => void star(picked, !picked.every((e) => e.starred))}>
                   {picked.every((e) => e.starred) ? t`Remove from Favorites` : t`Favorites`}
                 </Button>
-                {del && (
+                {del && !stuck && (
                   <Button size="sm" variant="ghost" icon={ICON.trash} className="text-red-300 hover:bg-bad/15 hover:text-red-300" onClick={() => void trash(picked)}>
                     {t`Delete`}
                   </Button>

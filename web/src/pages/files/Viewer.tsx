@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { act, download, kindOf, shareLink, thumbUrl, viewUrl, type Entry } from '../../api/files'
 import { CodeEditor } from '../../components/Code'
@@ -12,13 +12,17 @@ import { confirm } from '../../lib/confirm'
 import { isTouch } from '../../lib/device'
 import { bytes, mdhm } from '../../lib/format'
 import { request } from '../../lib/http'
+import { useAutoPlay } from '../../lib/media'
 import { closePreview, minPreviews, previews, showPreview } from '../../lib/previews'
-import { printImage, printNode, printPdf, printText } from '../../lib/print'
+import { openPrint } from '../../lib/print'
 import { useStore } from '../../lib/store'
 import { canTidy, tidy } from '../../lib/tidy'
 import { toast } from '../../lib/toast'
 import { Audio } from './Audio'
 import { MailFile } from './MailFile'
+import { Player, PlayerPage, PlayerTop } from './Player'
+import { needsStream, StreamVideo } from './Stream'
+import { AddTorrent, isTorrent, useDownloads } from './Torrent'
 import { t } from '../../lib/i18n'
 
 type Text = { text: string; code: string; modified: number; write: boolean; more: boolean }
@@ -41,6 +45,37 @@ function Viewer({ entry: e, open, keep, dock, onClose }: { entry: Entry; open: b
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [mail, setMail] = useState(false)
+  // a playing video carries the title bar on its picture, where it hides with the controls
+  const [top, setTop] = useState<HTMLElement | null>(null)
+  const [wide, setWide] = useState(false) // the video fills the page
+  const page = useMemo(() => ({ on: wide, toggle: () => setWide((w) => !w) }), [wide])
+  const win = () => body.current?.closest<HTMLElement>('[role=dialog]')
+  // filling the page puts the window back where it opens
+  useEffect(() => {
+    const w = wide && win()
+    if (w) w.style.left = w.style.top = ''
+  }, [wide])
+  // drag the window by its title bar; it stays where it is let go
+  const drag = (ev: React.PointerEvent<HTMLElement>) => {
+    const w = win()
+    if (ev.button !== 0 || wide || isTouch() || !w || (ev.target as HTMLElement).closest('button, a, input')) return
+    const head = ev.currentTarget
+    const x0 = ev.clientX - (parseFloat(w.style.left) || 0)
+    const y0 = ev.clientY - (parseFloat(w.style.top) || 0)
+    head.setPointerCapture(ev.pointerId)
+    const move = (m: PointerEvent) => {
+      w.style.left = `${Math.min(innerWidth - 8, Math.max(8, m.clientX)) - x0}px`
+      w.style.top = `${Math.min(innerHeight - 8, Math.max(8, m.clientY)) - y0}px`
+    }
+    const up = () => {
+      head.removeEventListener('pointermove', move)
+      head.removeEventListener('pointerup', up)
+      head.removeEventListener('pointercancel', up)
+    }
+    head.addEventListener('pointermove', move)
+    head.addEventListener('pointerup', up)
+    head.addEventListener('pointercancel', up)
+  }
   const body = useRef<HTMLDivElement>(null)
   // Video pauses when minimized, music keeps playing
   useEffect(() => {
@@ -75,7 +110,10 @@ function Viewer({ entry: e, open, keep, dock, onClose }: { entry: Entry; open: b
     toast.ok(t`Saved`, { desc: e.name })
   }
   const close = async () => {
-    if (!dirty || (await confirm({ title: t`Close without saving?`, desc: t`Your changes will be lost.`, confirmText: t`Don't save`, danger: true }))) onClose()
+    if (dirty && !(await confirm({ title: t`Close without saving?`, desc: t`Your changes will be lost.`, confirmText: t`Don't save`, danger: true }))) return
+    // silent at once, not after the window has faded out
+    body.current?.querySelectorAll<HTMLMediaElement>('audio, video').forEach((m) => m.pause())
+    onClose()
   }
   const keys = useRef(save)
   keys.current = save
@@ -106,74 +144,92 @@ function Viewer({ entry: e, open, keep, dock, onClose }: { entry: Entry; open: b
     }
   }
   const mode = modeOf(e)
-  const print = async () => {
+  const print = () => {
     try {
-      if (mode === 'pdf') await (isTouch() ? window.open(viewUrl(e.path), '_blank', 'noopener') : printPdf(viewUrl(e.path)))
-      else if (mode === 'image') await printImage(e.name, `${thumbUrl(e.path, 'l')}&v=${e.modified}`)
-      else if (mode === 'text' && doc) await printText(e.name, text)
+      // every file prints from a page of its own
+      if (mode === 'pdf') openPrint('pdf', e.name, { src: viewUrl(e.path) })
+      else if (mode === 'image') openPrint('image', e.name, { src: `${thumbUrl(e.path, 'l')}&v=${e.modified}` })
+      else if (mode === 'text' && doc) openPrint('text', e.name, { body: text })
       else {
         const paper = body.current?.querySelector('.paper')
-        if (paper) await printNode(e.name, paper)
+        if (paper) openPrint('html', e.name, { body: paper.outerHTML })
       }
     } catch (x) {
       toast.error(t`Couldn't print`, { desc: (x as Error).message })
     }
   }
+  const bar = (
+    <header
+      onPointerDown={drag}
+      className={cn(
+        '@container flex h-14 shrink-0 items-center gap-3 pr-2.5 pl-4 select-none',
+        top ? 'text-white [&_.text-sub]:text-white/70 [&_button]:text-white/85 [&_button:hover]:text-white' : 'border-b border-tint/[0.06]',
+      )}
+    >
+      <span className="shrink-0 @max-[420px]:hidden">
+        <FileIcon e={e} className="h-7 w-7" />
+      </span>
+      {/* The file name does not stretch the window; the window is as wide as the image */}
+      <div className="min-w-0 flex-1 [contain:inline-size]">
+        <h2 className="text-sm font-medium" title={e.name}>
+          <span className="pointer-events-none block truncate">{e.name}</span>
+        </h2>
+        <p className="truncate text-[11px] leading-4 text-sub">
+          {[bytes(doc ? doc.size : e.size), doc?.more ? t`Too large, showing the beginning only` : doc && !doc.write ? t`Read-only` : mdhm(doc?.saved ?? e.modified)].join(' · ')}
+        </p>
+      </div>
+      {doc?.write && canTidy(e.name) && (
+        <Button size="sm" variant="ghost" icon={ICON.wand} onClick={format} aria-label={t`Format`}>
+          <span className="max-sm:hidden">{t`Format`}</span>
+        </Button>
+      )}
+      {dirty && doc?.write && (
+        <Button size="sm" variant="primary" disabled={busy} onClick={() => void save()}>
+          {t`Save`}
+        </Button>
+      )}
+      <div className="flex">
+        {['pdf', 'image', 'text', 'office'].includes(mode) && (
+          <IconButton label={t`Print`} d={ICON.print} size="sm" onClick={() => void print()} className="group-has-[[data-note]]/viewer:hidden" />
+        )}
+        <IconButton label={t`Send by email`} d={ICON.mail} size="sm" onClick={() => setMail(true)} />
+        <IconButton label={t`Share`} d={ICON.link} size="sm" onClick={() => void shareLink(e)} />
+        <IconButton label={t`Download`} d={ICON.download} size="sm" onClick={() => download([e])} />
+        <IconButton label={t`Minimize`} d={ICON.minus} size="sm" onClick={minPreviews} />
+        <IconButton label={t`Close`} d={ICON.close} size="sm" onClick={() => void close()} />
+      </div>
+    </header>
+  )
   return (
     <>
       <Floating
         open={open}
         keep={keep}
-        onClose={() => void close()}
+        onClose={() => (wide ? setWide(false) : void close())}
         from={() => tile.current}
         label={e.name}
         className={cn(
-          'panel flex max-h-dvh w-full flex-col self-center overflow-hidden max-sm:h-dvh max-sm:rounded-none max-sm:border-0 sm:max-h-[calc(100dvh-48px)] sm:rounded-xl',
+          'panel group/viewer flex max-h-dvh w-full flex-col self-center overflow-hidden max-sm:h-dvh max-sm:rounded-none max-sm:border-0 sm:max-h-[calc(100dvh-48px)] sm:rounded-xl',
+          // a file that can't be shown leaves only a short note: a small window is enough
+          'sm:has-[[data-note]]:w-[480px]',
           mode === 'audio'
             ? 'sm:w-[480px] max-sm:h-auto'
             : mode === 'image' || mode === 'video'
-              ? 'sm:w-fit sm:max-w-[calc(100vw-64px)] sm:min-w-[340px]'
+              ? 'panel-media sm:w-fit sm:max-w-[calc(100vw-64px)] sm:min-w-[340px]'
               : doc
                 ? 'sm:w-[min(860px,calc(100vw-64px))]'
                 : 'sm:w-[min(1080px,calc(100vw-64px))]',
+          wide && 'sm:!h-dvh sm:!max-h-dvh sm:!w-screen sm:!max-w-none sm:!rounded-none',
         )}
       >
-        <header className="@container flex h-14 shrink-0 items-center gap-3 border-b border-tint/[0.06] pr-2.5 pl-4">
-          <span className="shrink-0 @max-[420px]:hidden">
-            <FileIcon e={e} className="h-7 w-7" />
-          </span>
-          {/* The file name does not stretch the window; the window is as wide as the image */}
-          <div className="min-w-0 flex-1 [contain:inline-size]">
-            <h2 className="truncate text-sm font-medium" title={e.name}>
-              {e.name}
-            </h2>
-            <p className="truncate text-[11px] leading-4 text-sub">
-              {[bytes(doc ? doc.size : e.size), doc?.more ? t`Too large, showing the beginning only` : doc && !doc.write ? t`Read-only` : mdhm(doc?.saved ?? e.modified)].join(' · ')}
-            </p>
-          </div>
-          {doc?.write && canTidy(e.name) && (
-            <Button size="sm" variant="ghost" icon={ICON.wand} onClick={format} aria-label={t`Format`}>
-              <span className="max-sm:hidden">{t`Format`}</span>
-            </Button>
-          )}
-          {dirty && doc?.write && (
-            <Button size="sm" variant="primary" disabled={busy} onClick={() => void save()}>
-              {t`Save`}
-            </Button>
-          )}
-          <div className="flex">
-            {PDF.test(e.name) && <IconButton label={t`Open in new window`} d={ICON.external} size="sm" onClick={() => window.open(viewUrl(e.path), '_blank', 'noopener')} />}
-            {['pdf', 'image', 'text', 'office'].includes(mode) && <IconButton label={t`Print`} d={ICON.print} size="sm" onClick={() => void print()} />}
-            <IconButton label={t`Send by email`} d={ICON.mail} size="sm" onClick={() => setMail(true)} />
-            <IconButton label={t`Share`} d={ICON.link} size="sm" onClick={() => void shareLink(e)} />
-            <IconButton label={t`Download`} d={ICON.download} size="sm" onClick={() => download([e])} />
-            <IconButton label={t`Minimize`} d={ICON.minus} size="sm" onClick={minPreviews} />
-            <IconButton label={t`Close`} d={ICON.close} size="sm" onClick={() => void close()} />
-          </div>
-        </header>
-        <div ref={body} data-preview className="contents">
-          <Body key={e.path} e={e} doc={doc} text={text} editor={editor} onText={setText} onLoad={loaded} />
-        </div>
+        {top ? createPortal(bar, top) : bar}
+        <PlayerTop.Provider value={mode === 'video' ? setTop : null}>
+          <PlayerPage.Provider value={mode === 'video' ? page : null}>
+            <div ref={body} data-preview className="contents">
+              <Body key={e.path} e={e} doc={doc} text={text} editor={editor} onText={setText} onLoad={loaded} />
+            </div>
+          </PlayerPage.Provider>
+        </PlayerTop.Provider>
       </Floating>
       <MailFile entry={e} open={mail && open} onClose={() => setMail(false)} />
       {keep &&
@@ -182,7 +238,7 @@ function Viewer({ entry: e, open, keep, dock, onClose }: { entry: Entry; open: b
           <div ref={tile} className="panel pointer-events-auto flex h-10 max-w-52 min-w-0 shrink-0 items-center pr-1">
             <button type="button" title={e.name} onClick={() => showPreview(e)} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2.5 text-[13px]">
               <FileIcon e={e} className="h-5 w-5 shrink-0" />
-              <span className="truncate">{e.name}</span>
+              <span className="pointer-events-none truncate">{e.name}</span>
             </button>
             <button
               type="button"
@@ -264,11 +320,11 @@ function Body({
   onLoad: (t: Text) => void
 }) {
   const [bad, setBad] = useState('')
+  const downloads = useDownloads()
   const [office, setOffice] = useState<{ blocks: Block[]; more: boolean } | null>(null)
   const svg = /\.svg$/i.test(e.name)
   /** Very long screenshots fill the width and scroll vertically */
   const [long, setLong] = useState(false)
-  const [ratio, setRatio] = useState(16 / 9)
   const mode = modeOf(e)
   const load = useRef(onLoad)
   useEffect(() => {
@@ -279,11 +335,14 @@ function Body({
     return () => void (on = false)
   }, [e.path, mode])
 
-  if (bad || mode === 'none' || (mode === 'pdf' && isTouch()))
+  const torrent = downloads && isTorrent(e.name)
+  if (torrent || bad || mode === 'none' || (mode === 'pdf' && isTouch()))
     return (
-      <div className="flex min-h-72 w-full flex-1 flex-col items-center justify-center gap-4 px-6 text-center text-[13px] text-sub">
+      <div data-note className="flex min-h-72 w-full flex-1 flex-col items-center justify-center gap-4 px-6 text-center text-[13px] text-sub">
         <FileIcon e={e} className="h-16 w-16" />
-        {mode === 'pdf' ? (
+        {torrent ? (
+          <AddTorrent e={e} />
+        ) : mode === 'pdf' ? (
           <a href={viewUrl(e.path)} target="_blank" rel="noreferrer" className="text-accent">
             {t`Open PDF`}
           </a>
@@ -333,21 +392,34 @@ function Body({
       />
     )
   }
-  if (mode === 'video')
-    return (
+  if (mode === 'video') return <Video key={e.path} e={e} onError={() => setBad(t`This browser can't play this video format. Download it to play it.`)} />
+  return <Audio src={viewUrl(e.path)} onError={() => setBad(t`This browser can't play this audio format. Download it to play it.`)} />
+}
+
+/** Plays the file as it is, or through the server when the browser can't (mkv and the like, or when playing it fails) */
+function Video({ e, onError }: { e: Entry; onError: () => void }) {
+  const [stream, setStream] = useState(() => needsStream(e.name))
+  return stream ? <StreamVideo e={e} onError={onError} /> : <Direct e={e} onError={() => setStream(true)} />
+}
+
+function Direct({ e, onError }: { e: Entry; onError: () => void }) {
+  const ref = useRef<HTMLVideoElement>(null)
+  const [ratio, setRatio] = useState(16 / 9)
+  const shape = (v: HTMLVideoElement) => v.videoHeight && setRatio(v.videoWidth / v.videoHeight)
+  useAutoPlay(ref, shape)
+  return (
+    <Player video={ref} ratio={ratio}>
       <video
+        ref={ref}
         src={viewUrl(e.path)}
         poster={thumbUrl(e.path, 'l')}
-        controls
-        autoPlay
         playsInline
-        style={{ '--r': ratio } as CSSProperties}
-        onLoadedMetadata={(x) => x.currentTarget.videoHeight && setRatio(x.currentTarget.videoWidth / x.currentTarget.videoHeight)}
-        onError={() => setBad(t`This browser can't play this video format. Download it to play it.`)}
-        className="m-auto block max-h-[calc(100dvh-104px)] min-h-0 w-full bg-black sm:w-[min(calc(100vw-64px),1080px,calc((100dvh-104px)*var(--r)))]"
+        onLoadedMetadata={(x) => shape(x.currentTarget)}
+        onError={onError}
+        className="block max-h-[calc(100dvh-48px)] min-h-0 w-full bg-black"
       />
-    )
-  return <Audio src={viewUrl(e.path)} onError={() => setBad(t`This browser can't play this audio format. Download it to play it.`)} />
+    </Player>
+  )
 }
 
 const Wait = () => (

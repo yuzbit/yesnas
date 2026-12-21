@@ -383,9 +383,9 @@ const (
 	sigmas = 2.5   // and also clearly more similar than typical images
 )
 
-// floor is the minimum score the best match must reach; it differs per model. L was measured on a real photo library, H on another photo library, B not measured yet.
+// floor is the minimum score the best match must reach; it differs per model. L was measured on a real photo library, H on another photo library, Clipstral on a third, B not measured yet.
 func floor(model string) float64 {
-	if strings.HasSuffix(model, "h-14") {
+	if model == "clipstral-1b" || strings.HasSuffix(model, "h-14") {
 		return 0.20
 	}
 	return 0.255

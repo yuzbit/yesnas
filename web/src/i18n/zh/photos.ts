@@ -3,6 +3,7 @@ import type { Dict } from '../../lib/i18n'
 // The Photos app's settings
 export default {
   'Photo sources': '照片来源',
+  Enable: '启用',
   "Can't load": '加载不了',
   'No folders yet': '还没有文件夹',
   'Photos shows the pictures in the folders you add': '添加文件夹后，里面的照片会显示在相册里',

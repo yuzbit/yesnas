@@ -16,7 +16,7 @@ func TestClone(t *testing.T) {
 	os.WriteFile(from+"/sub/x.sh", []byte("hello"), 0o755)
 	os.Symlink("sub/x.sh", from+"/link")
 	n := 0
-	if err := clone(from, dir+"/b", nil, nil, func(k int) { n += k }); err != nil {
+	if err := clone(from, dir+"/b", nil, nil, func(k int) error { n += k; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(dir + "/b/link")
@@ -109,17 +109,5 @@ func TestOffice(t *testing.T) {
 	os.WriteFile(dir+"/bad.docx", []byte("x"), 0o600)
 	if _, _, err := readOffice(dir + "/bad.docx"); err == nil {
 		t.Error("bad docx")
-	}
-}
-
-func TestScan(t *testing.T) {
-	dir := t.TempDir()
-	os.MkdirAll(dir+"/node_modules", 0o755)
-	for _, n := range []string{"a.jpg", "b.ts", "node_modules/c.jpg"} {
-		os.WriteFile(filepath.Join(dir, n), make([]byte, 8192), 0o600)
-	}
-	os.Link(dir+"/a.jpg", dir+"/d.jpg")
-	if got := scan(context.Background(), dir); got["image"] != 8192 || got["video"] != 0 {
-		t.Error(got)
 	}
 }

@@ -11,7 +11,7 @@ import (
 // The recognition service keeps the models for itself and for apps that use it, such as a photo app that recognizes faces.
 
 // faces is the face model that goes with each search model. The photo app uses the same pairs.
-var faces = map[string]string{"chinese-clip-vit-b-16": "buffalo_l", "chinese-clip-vit-l-14": "antelopev2", "chinese-clip-vit-h-14": "antelopev2"}
+var faces = map[string]string{"clipstral-1b": "antelopev2", "chinese-clip-vit-b-16": "buffalo_l", "chinese-clip-vit-l-14": "antelopev2", "chinese-clip-vit-h-14": "antelopev2"}
 
 func searchModel(id string) bool {
 	return slices.ContainsFunc(catalog, func(m model) bool { return m.ID == id && m.Kind == "clip" })

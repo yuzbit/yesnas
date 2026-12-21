@@ -25,7 +25,7 @@ func TestCloneLeavesOutUnreadable(t *testing.T) {
 	}
 	left := &leftOut{}
 	to := filepath.Join(dir, "to")
-	if err := clone(from, to, nil, left, func(int) {}); err != nil {
+	if err := clone(from, to, nil, left, func(int) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if len(left.names) != 1 || left.names[0] != "locked" {
@@ -39,11 +39,11 @@ func TestCloneLeavesOutUnreadable(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(to, "sub/locked")); err == nil {
 		t.Fatal("the unreadable file was created")
 	}
-	if err := clone(from, filepath.Join(dir, "strict"), nil, nil, func(int) {}); err == nil {
+	if err := clone(from, filepath.Join(dir, "strict"), nil, nil, func(int) error { return nil }); err == nil {
 		t.Fatal("a move must not pass over anything")
 	}
 	var u *unread
-	if err := clone(filepath.Join(from, "sub/locked"), filepath.Join(dir, "one"), nil, &leftOut{}, func(int) {}); !errors.As(err, &u) {
+	if err := clone(filepath.Join(from, "sub/locked"), filepath.Join(dir, "one"), nil, &leftOut{}, func(int) error { return nil }); !errors.As(err, &u) {
 		t.Fatal("copying just the unreadable file must fail", err)
 	}
 }
@@ -64,7 +64,7 @@ func TestCloneViaPart(t *testing.T) {
 		_ = os.Chtimes(p, when, when)
 	}
 	part := filepath.Join(to, partName+"x")
-	if err := cloneVia(part, from, to, nil, nil, func(int) {}); err != nil {
+	if err := cloneVia(part, from, to, nil, nil, func(int) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if exists(part) {

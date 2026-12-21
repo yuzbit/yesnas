@@ -3,15 +3,17 @@ import { home } from '../api/files'
 import { addSource, listSources, moveSource, pauseMove, pauseSource, removeSource, scanSource, stopMove, type Move, type Source } from '../api/photos'
 import { usePlace } from '../api/place'
 import { confirm } from '../lib/confirm'
-import { ago, bytes } from '../lib/format'
+import { ago } from '../lib/format'
 import { usePoll } from '../lib/hooks'
 import { attempt } from '../lib/http'
 import { t } from '../lib/i18n'
 import { FolderRequest } from './FolderRequest'
 import { ICON } from './icons'
 import { Menu } from './overlay'
-import { RowIndent, Section, SectionRow } from './Sections'
-import { Bar, Button, Toggle } from './ui'
+import { Section, SectionRow } from './Sections'
+import { Bar } from './ui'
+import { Icon } from './Icon'
+import { cn } from '../lib/cn'
 
 /** The folders whose photos the signed-in user sees in Photos. They are read in place; the app looks for new photos by itself */
 export function PhotoSources() {
@@ -55,10 +57,10 @@ export function PhotoSources() {
   }
   const state = (s: Source) =>
     [
-      t`${s.photos - (s.videos ?? 0)} photos`,
-      s.videos && t`${s.videos} videos`,
-      s.bytes && bytes(s.bytes),
+      t`${(s.photos - (s.videos ?? 0)).toLocaleString()} photos`,
+      s.videos && t`${s.videos.toLocaleString()} videos`,
       s.read_only && t`Read-only`,
+      !s.enabled && t`Disabled`,
       s.enabled && (s.last_scan_at ? t`Scanned ${ago(Date.parse(s.last_scan_at))}` : t`Scanning…`),
     ]
       .filter(Boolean)
@@ -66,6 +68,13 @@ export function PhotoSources() {
 
   return (
     <Section title={t`Photo sources`} desc={t`Folders your library is made from`}>
+      {/* adding sits above the folders, on the right, like a heading's action */}
+      <div className="flex justify-end border-b border-edge pt-3 pb-3">
+        <button type="button" disabled={!list || busy} onClick={() => setPicking('new')} className="inline-flex items-center gap-1.5 text-sm font-medium transition-colors hover:text-accent disabled:opacity-50">
+          <Icon d={ICON.plus} size={15} stroke={2} />
+          {t`Add folder`}
+        </button>
+      </div>
       {error && !list ? (
         <SectionRow last icon={ICON.alert} title={t`Can't load`} desc={error} />
       ) : list && !list.length ? (
@@ -75,7 +84,6 @@ export function PhotoSources() {
           <SectionRow
             key={s.id}
             last={i === (list?.length ?? 0) - 1}
-            icon={ICON.folder}
             title={s.label}
             desc={place(s.host_path)}
             below={
@@ -88,6 +96,8 @@ export function PhotoSources() {
             }
           >
             <span className="text-[13px] text-sub tabular-nums">{state(s)}</span>
+            {/* green while the folder is in use, gray once disabled; the menu turns it on or off */}
+            <span title={s.enabled ? t`Enabled@folder` : t`Disabled`} className={cn('size-2 shrink-0 rounded-full', s.enabled ? 'bg-ok' : 'bg-mute')} />
             <Menu
               label={t`More actions for ${s.label}`}
               items={[
@@ -99,21 +109,18 @@ export function PhotoSources() {
                       { label: t`Stop moving`, icon: ICON.stop, disabled: busy, onSelect: () => void stop(s) },
                     ]
                   : [
+                      s.enabled
+                        ? { label: t`Disable`, icon: ICON.pause, disabled: busy, onSelect: () => void run(pauseSource(s.id, false)) }
+                        : { label: t`Enable`, icon: ICON.play, disabled: busy, onSelect: () => void run(pauseSource(s.id, true)) },
                       { label: t`Scan now`, icon: ICON.refresh, disabled: busy || !s.enabled, onSelect: () => void run(scanSource(s.id), t`Scanning started`) },
                       ...(s.read_only ? [] : [{ label: t`Move to…`, icon: ICON.folder, disabled: busy, onSelect: () => setPicking(s) }]),
                       ...(s.auto ? [] : [{ label: t`Remove`, icon: ICON.trash, danger: true, disabled: busy, onSelect: () => void remove(s) }]),
                     ]),
               ]}
             />
-            <Toggle on={s.enabled} disabled={busy} label={s.label} onChange={(on) => void run(pauseSource(s.id, on))} />
           </SectionRow>
         ))
       )}
-      <RowIndent>
-        <Button icon={ICON.plus} disabled={!list || busy} onClick={() => setPicking('new')}>
-          {t`Add folder`}
-        </Button>
-      </RowIndent>
       <FolderRequest
         storage
         wanted={picking && (picking === 'new' ? { id: 'source', title: t`Add a photo folder` } : { id: picking.id, title: t`Move ${picking.label} to` })}

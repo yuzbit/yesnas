@@ -238,7 +238,7 @@ func (s *Service) looking(ctx context.Context) {
 		}
 		tried := map[string]bool{} // those that did not succeed this round
 		for ctx.Err() == nil && s.hold() == "" && spare() > 500 && len(tried) < 50 {
-			path, mtime, err := s.next(ctx, toLook, tried)
+			path, mtime, match, err := s.nextLook(ctx, tried)
 			if errors.Is(err, sql.ErrNoRows) {
 				break
 			}
@@ -251,7 +251,7 @@ func (s *Service) looking(ctx context.Context) {
 				slog.Warn("search copies", "err", err)
 			}
 			if !ok {
-				text, vec, err = s.look(ctx, path)
+				text, vec, err = s.look(ctx, path, match)
 			}
 			if errors.Is(err, errWait) {
 				if !pause(ctx, 3*time.Second) {
@@ -269,7 +269,12 @@ func (s *Service) looking(ctx context.Context) {
 				slog.Info("search look", "path", path, "err", err)
 				tried[path] = true
 			}
-			if err := s.done(ctx, path, mtime, 0, text, vec); err != nil {
+			if match {
+				err = s.matched(ctx, path, mtime, vec)
+			} else {
+				err = s.done(ctx, path, mtime, 0, text, vec)
+			}
+			if err != nil {
 				slog.Warn("search look", "err", err)
 				break
 			}
@@ -277,7 +282,8 @@ func (s *Service) looking(ctx context.Context) {
 	}
 }
 
-func (s *Service) look(ctx context.Context, path string) (string, []byte, error) {
+// look recognizes an image, a video or the scanned pages of a PDF; with match the text in an image is not read.
+func (s *Service) look(ctx context.Context, path string, match bool) (string, []byte, error) {
 	if pdfExt.MatchString(path) {
 		text, err := s.scans(ctx, path)
 		return text, nil, err
@@ -287,7 +293,7 @@ func (s *Service) look(ctx context.Context, path string) (string, []byte, error)
 		return "", nil, err
 	}
 	jobs := map[string]any{"clip": map[string]string{"model": s.prefs().Model}}
-	if imageExt.MatchString(path) {
+	if imageExt.MatchString(path) && !match {
 		jobs["ocr"] = struct{}{}
 	}
 	a, err := s.predict(ctx, pic, jobs)
@@ -345,6 +351,7 @@ func spare() int {
 
 // The models must be visible before downloading too.
 var catalog = []model{
+	{ID: "clipstral-1b", Kind: "clip", Size: 2520},
 	{ID: "chinese-clip-vit-b-16", Kind: "clip", Size: 750},
 	{ID: "chinese-clip-vit-l-14", Kind: "clip", Size: 1630},
 	{ID: "chinese-clip-vit-h-14", Kind: "clip", Size: 3900},
@@ -453,7 +460,7 @@ func (s *Service) status(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Setup.Step, out.Setup.Error = i18n.R(r, out.Setup.Step), i18n.R(r, out.Setup.Error)
 	out.Device, out.Hint, out.Hold = i18n.R(r, out.Device), i18n.R(r, out.Hint), i18n.R(r, out.Hold)
-	err := s.db.QueryRowContext(r.Context(), `SELECT count(*) FILTER (WHERE vec IS NOT NULL), count(*) FILTER (WHERE todo = 2), count(*) FILTER (WHERE NOT dir) FROM search`).Scan(&out.Done, &out.Left, &out.Files)
+	err := s.db.QueryRowContext(r.Context(), `SELECT count(*) FILTER (WHERE vec IS NOT NULL), count(*) FILTER (WHERE todo >= 2), count(*) FILTER (WHERE NOT dir) FROM search`).Scan(&out.Done, &out.Left, &out.Files)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "Couldn't read the search index")
 		return
@@ -546,8 +553,8 @@ func (s *Service) setup(w http.ResponseWriter, r *http.Request) {
 	case s.kick <- struct{}{}:
 	default:
 	}
-	if old.Model != "" && old.Model != p.Model { // vectors from different models cannot be compared
-		if _, err := s.db.ExecContext(r.Context(), `UPDATE search SET todo = 2, vec = NULL WHERE vec IS NOT NULL`); err != nil {
+	if old.Model != "" && old.Model != p.Model {
+		if err := s.forget(r.Context()); err != nil {
 			httpx.Fail(w, http.StatusInternalServerError, "Couldn't save")
 			return
 		}
