@@ -22,6 +22,11 @@ type pv struct{ dev, vg string }
 func readPVs(ctx context.Context) ([]pv, error) {
 	// do not look at the device list; drives brought from another machine are not in it
 	out, err := exec.CommandContext(ctx, "pvs", "--devicesfile", "", "--reportformat", "json", "-o", "pv_name,vg_uuid").Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		// the system ships without LVM tools, so no volume group can be active here; an LVM member left from
+		// another machine (such as a UGREEN or Synology drive) is then only old data
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
