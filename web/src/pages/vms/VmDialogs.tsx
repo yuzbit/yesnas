@@ -16,13 +16,13 @@ import { FileSelect } from './FileSelect'
 type Hardware = { vcpu: string; ram: string; net: Vm['net'] }
 
 /** CPU, memory, network; children go in the same row */
-function HardwareFields({ value: f, onChange, children }: { value: Hardware; onChange: (p: Partial<Hardware>) => void; children: ReactNode }) {
+function HardwareFields({ value: f, onChange, children, ramHint }: { value: Hardware; onChange: (p: Partial<Hardware>) => void; children: ReactNode; ramHint?: ReactNode }) {
   const info = useStore(vmInfo)
   return (
     <>
       <div className="grid gap-5 sm:grid-cols-3">
         <Field label="CPU">{(id) => <Select id={id} value={f.vcpu} onChange={(vcpu) => onChange({ vcpu })} options={coreOptions(info, +f.vcpu)} />}</Field>
-        <Field label={t`Memory`}>{(id) => <Select id={id} value={f.ram} onChange={(ram) => onChange({ ram })} options={ramOptions(info, +f.ram)} />}</Field>
+        <Field label={t`Memory`} hint={ramHint}>{(id) => <Select id={id} value={f.ram} onChange={(ram) => onChange({ ram })} options={ramOptions(info, +f.ram)} />}</Field>
         {children}
       </div>
       <Field label={t`Network`} hint={NET_HINT[f.net]}>
@@ -61,8 +61,8 @@ export function CreateVmDialog({ open, onClose }: { open: boolean; onClose: () =
     vcpu: '2',
     ram: '2048',
     disk: '32',
-    net: 'nat' as Vm['net'],
-    place: info?.places[0] ?? '',
+    net: info?.defaults.net ?? ('nat' as Vm['net']),
+    place: info?.place || info?.places[0] || '',
     autostart: false,
     start: true,
   }
@@ -110,10 +110,18 @@ export function CreateVmDialog({ open, onClose }: { open: boolean; onClose: () =
     place: !f.place.trim() ? t`Choose a location` : '',
     disk: !(+f.disk >= 4 && +f.disk <= 4096) ? '4 – 4096 GB' : '',
   }
+  const slow = !!info?.slow.some((p) => f.place === p || f.place.startsWith(p + '/'))
+  // memory the NAS keeps once this VM runs; below about 2 GB both slow down
+  const left = (info?.free ?? 0) - +f.ram
+  const short = !!info?.free && left < 2048
+  const gb = (mb: number) => (Math.max(mb, 0) / 1024).toFixed(1).replace(/\.0$/, '')
+  const ramHint = info?.free ? (short ? <span className="text-warn">{t`The NAS would have only ${gb(left)} GB of memory left. It and the VM may slow down.`}</span> : t`${gb(info.free)} GB available`) : undefined
   const submit = async () => {
     setTried(true)
     if (errors.place || errors.disk) setMore(true)
     if (Object.values(errors).some(Boolean)) return
+    // the list soon has the new VM, whose name must not then show as taken while the dialog closes
+    setTried(false)
     setSaving(true)
     const ok = await vmCall('', { ...f, image: own || file ? '' : f.image, file: file ? f.file : '', vcpu: +f.vcpu, ram: +f.ram, disk: +f.disk }, t`${f.name.trim()} created`)
     setSaving(false)
@@ -210,6 +218,9 @@ export function CreateVmDialog({ open, onClose }: { open: boolean; onClose: () =
           <span className="shrink-0">{t`More settings`}</span>
           <Icon d={ICON.chevron} size={13} stroke={2} className={cn('-ml-1.5 shrink-0 transition-transform', more && 'rotate-180')} />
         </button>
+        {!more && (slow || short) && (
+          <p className="-mt-3 text-xs leading-5 text-warn">{[slow && t`On a hard drive, so the VM will install and run slowly`, short && t`The NAS would have only ${gb(left)} GB of memory left. It and the VM may slow down.`].filter(Boolean).join(' · ')}</p>
+        )}
         {more && (
           <>
             {(own || file) && (
@@ -227,12 +238,12 @@ export function CreateVmDialog({ open, onClose }: { open: boolean; onClose: () =
                 )}
               </Field>
             )}
-            <HardwareFields value={f} onChange={(p) => (setTuned(true), set(p))}>
+            <HardwareFields value={f} onChange={(p) => (setTuned(true), set(p))} ramHint={ramHint}>
               <Field label={t`Disk`} error={tried && errors.disk} hint={file ? t`Keeps the original size if larger` : undefined}>
                 {(id) => <Input id={id} type="number" value={f.disk} onChange={(e) => (setTuned(true), set({ disk: e.target.value }))} suffix="GB" invalid={tried && !!errors.disk} />}
               </Field>
             </HardwareFields>
-            <Field label={t`Location`} error={tried && errors.place}>
+            <Field label={t`Location`} error={tried && errors.place} hint={slow ? <span className="text-warn">{t`On a hard drive, so the VM will install and run slowly`}</span> : undefined}>
               {(id) => <PathInput id={id} vols={vols} value={f.place} onChange={(place) => set({ place })} invalid={tried && !!errors.place} title={t`VM location`} />}
             </Field>
             <div className="flex flex-col gap-3">

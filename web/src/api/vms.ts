@@ -1,5 +1,6 @@
 import { createStore } from '../lib/store'
 import { attempt, request } from '../lib/http'
+import { t } from '../lib/i18n'
 
 export type VmState = 'preparing' | 'failed' | 'stopped' | 'starting' | 'running' | 'paused' | 'stopping'
 /** live: taken while powered on, including memory */
@@ -35,6 +36,10 @@ export type Vm = {
   used: number
   /** Memory actually used on the NAS, bytes */
   mem: number
+  /** Memory the system inside says it uses, bytes; 0 when it doesn't say (no balloon driver) */
+  guest: number
+  /** Windows has reached its desktop since it started */
+  desk: boolean
   pct: number
   error: string
   autostart: boolean
@@ -60,7 +65,23 @@ export type Vm = {
   pending: boolean
 }
 /** A non-empty setup means not installed yet, and is the install command; memory is in MB; places are the default folders for storing VMs */
-export type VmInfo = { vms: Vm[]; setup: string; cores: number; memory: number; images: { id: string; name: string }[]; places: string[] }
+export type VmInfo = {
+  vms: Vm[]
+  setup: string
+  cores: number
+  memory: number
+  /** Memory the NAS has available now, MB */
+  free: number
+  images: { id: string; name: string }[]
+  places: string[]
+  /** The places on a pool with a hard drive */
+  slow: string[]
+  /** Where a new VM goes */
+  place: string
+  defaults: VmDefaults
+}
+/** Set under Settings → Virtual machines; an empty place is picked automatically */
+export type VmDefaults = { place: string; net: 'nat' | 'lan'; virtio: boolean }
 export type Iso = { path: string; name: string; size: number }
 
 /** Updated by the event stream */
@@ -72,6 +93,7 @@ const took = (i: VmInfo) => {
   vms.set(i.vms)
 }
 export const loadVms = () => request<VmInfo>('/api/v1/vms').then(took, () => {})
+export const saveVmDefaults = (d: VmDefaults) => attempt(request<VmInfo>('/api/v1/vms/defaults', 'PUT', d), t`Saved`).then((i) => i && took(i))
 /** Last 3 minutes, one point per 3 seconds; speed is bytes per second. When net is false there is no network traffic */
 export type VmPoint = { t: number; cpu: number; mem: number; read: number; write: number; down: number; up: number }
 export type VmUsage = { net: boolean; points: VmPoint[] }

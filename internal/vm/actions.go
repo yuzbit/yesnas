@@ -168,7 +168,7 @@ func (s *Service) act(ctx context.Context, id, action string, b []byte) (err err
 		if v.Kind != "windows" || n.State != "running" {
 			return errors.New("Start the VM first")
 		}
-		return s.putTools(ctx, v)
+		return s.install(ctx, v)
 	case "folder-remove":
 		return s.dropFolder(ctx, v, q.Dev)
 	}

@@ -72,6 +72,8 @@ func (s *Service) view(r *http.Request) (view, error) {
 	for i := range v.Volumes {
 		if v.Volumes[i].Pool == shares.System {
 			v.Volumes[i].Name = i18n.R(r, v.Volumes[i].Name)
+		} else {
+			v.Volumes[i].Name = storage.PoolName(i18n.Lang(r), v.Volumes[i].Name)
 		}
 	}
 	v.Host, _ = os.Hostname()

@@ -9,8 +9,9 @@ import (
 	"fmt"
 	"image"
 	"image/png"
-	"log/slog"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"yesnas/internal/events"
@@ -19,72 +20,15 @@ import (
 // the disc's drive letter is not fixed, so try each; too long and the typing takes a long time.
 const setupLine = `cmd /cfor %i in (d e f g h i)do %i:yesnas.vbs /q`
 
-const mostTries = 12 // per boot
-
 var errDesk = errors.New("Sign in to the Windows desktop, then try again.")
-
-type watch struct {
-	since int64
-	tries int
-	last  image.Image // the screen seen last time
-	tried image.Image // the screen when it did not succeed; try again only after it changes
-	still int
-}
-
-func (s *Service) installer(ctx context.Context) {
-	seen := map[string]*watch{}
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(3 * time.Second):
-		}
-		s.mu.Lock()
-		var list []VM
-		for _, v := range s.list {
-			n := s.at(v.ID)
-			if v.Kind != "windows" || v.Tools || len(v.Folders) == 0 || n.State != "running" || n.Since == 0 || time.Since(time.UnixMilli(n.Since)) < 20*time.Second {
-				continue
-			}
-			if w := seen[v.ID]; w == nil || w.since != n.Since {
-				seen[v.ID] = &watch{since: n.Since}
-			}
-			if seen[v.ID].tries < mostTries {
-				list = append(list, v)
-			}
-		}
-		s.mu.Unlock()
-		for _, v := range list {
-			if v.fromCD() {
-				continue
-			}
-			w := seen[v.ID]
-			now, err := s.shot(ctx, v.ID)
-			if err != nil {
-				continue
-			}
-			if w.last != nil && differ(w.last, now) < .005 { // the clock and cursor move
-				w.still++
-			} else {
-				w.still = 0
-			}
-			w.last = now
-			if w.still < 2 || w.tried != nil && differ(w.tried, now) < .1 {
-				continue
-			}
-			w.tries++
-			w.tried, w.still = now, 0
-			if err := s.putTools(ctx, v); err != nil && !errors.Is(err, errDesk) {
-				slog.Warn("vm tools", "vm", v.ID, "err", err)
-			}
-		}
-	}
-}
 
 // putTools installs the tools; returns errDesk when not on the desktop.
 func (s *Service) putTools(ctx context.Context, v VM) error {
 	s.typing.Lock()
 	defer s.typing.Unlock()
+	if !s.inOS(ctx, v.ID) {
+		return errDesk
+	}
 	before, err := s.shot(ctx, v.ID)
 	if err != nil {
 		return err
@@ -139,8 +83,12 @@ func (s *Service) putTools(ctx context.Context, v VM) error {
 	for range 20 { // reading the script means it ran
 		time.Sleep(500 * time.Millisecond)
 		if n, err := s.toolsRead(ctx, v.ID); err == nil && n-from >= int64(len(script)) {
-			s.rec.Record(events.OK, source, v.Name+": installed the shared folder tools")
-			return s.edit(v.ID, func(x *VM) { x.Tools, x.ToolsV = true, toolsNow })
+			s.rec.Record(events.OK, source, v.Name+": installed the YesNAS tools")
+			ver := toolsNow
+			if !s.withDriver(v.ID) { // installs again once the disc has the driver
+				ver = toolsInbox
+			}
+			return s.edit(v.ID, func(x *VM) { x.Tools, x.ToolsV = true, ver })
 		}
 	}
 	_ = s.keys(ctx, v.ID, "esc")
@@ -186,6 +134,9 @@ func (s *Service) keys(ctx context.Context, id string, names ...string) error {
 		l = append(l, map[string]any{"type": "qcode", "data": k})
 	}
 	return qmp(ctx, s.run(id, "qmp"), func(do func(string, any, any) error) error {
+		if err := sysUp(do); err != nil {
+			return err
+		}
 		return do("send-key", map[string]any{"keys": l}, nil)
 	})
 }
@@ -203,6 +154,9 @@ func (s *Service) alt(ctx context.Context, id string, code int) error {
 	}
 	key("alt", false)
 	return qmp(ctx, s.run(id, "qmp"), func(do func(string, any, any) error) error {
+		if err := sysUp(do); err != nil {
+			return err
+		}
 		return do("input-send-event", map[string]any{"events": l}, nil)
 	})
 }
@@ -249,4 +203,37 @@ func runBox(a, b image.Image) bool {
 		}
 	}
 	return in*4 > 30000 && out*4 < size.X*size.Y*4/100
+}
+
+// inOS tells whether the guest's system is running rather than its firmware or boot loader.
+// Keys pressed while the firmware starts can leave it stuck on a black screen, which is what happened when Windows Setup restarted.
+func (s *Service) inOS(ctx context.Context, id string) bool {
+	return qmp(ctx, s.run(id, "qmp"), func(do func(string, any, any) error) error { return sysUp(do) }) == nil
+}
+
+// sysUp checks again right before each key, in the same connection: Windows can restart between two keys.
+func sysUp(do func(string, any, any) error) error {
+	var regs string
+	if err := do("human-monitor-command", map[string]any{"command-line": "info registers -a"}, &regs); err != nil {
+		return err
+	}
+	if !kernelRunning(regs) {
+		return errDesk
+	}
+	return nil
+}
+
+// kernelRunning: the firmware and boot loaders run in the lowest 4 GB, while a 64-bit system kernel runs at the top of the address space.
+func kernelRunning(regs string) bool {
+	for l := range strings.Lines(regs) {
+		rest, ok := strings.CutPrefix(l, "RIP=")
+		if !ok {
+			continue
+		}
+		hex, _, _ := strings.Cut(rest, " ")
+		if ip, err := strconv.ParseUint(hex, 16, 64); err == nil && ip >= 1<<47 {
+			return true
+		}
+	}
+	return false
 }

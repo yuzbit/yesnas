@@ -67,7 +67,7 @@ func (s *Service) args(v VM, tap bool, load string) []string {
 	if !v.BIOS {
 		machine += ",pflash0=code,pflash1=vars"
 	}
-	if win || v.SATA { // the Windows installer and systems from other VM software come with drivers for this hardware
+	if (win || v.SATA) && !v.Virtio { // the Windows installer and systems from other VM software come with drivers for this hardware
 		disk, card = "ide-hd,drive=disk,bus=ide.0,bootindex=1,rotation_rate=1", "e1000e"
 	}
 	if win {
@@ -94,7 +94,7 @@ func (s *Service) args(v VM, tap bool, load string) []string {
 		"-device", disk,
 		"-device", "VGA,vgamem_mb=32", "-vnc", "unix:"+s.run(v.ID, "vnc"),
 		"-device", "qemu-xhci,p2=15,p3=15", "-device", "usb-tablet", "-device", "usb-kbd",
-		"-device", "virtio-rng-pci", "-device", "virtio-balloon-pci,free-page-reporting=on",
+		"-device", "virtio-rng-pci", "-device", "virtio-balloon-pci,id=balloon,free-page-reporting=on",
 		"-device", card+",netdev=net,mac="+v.MAC+",romfile=",
 		"-chardev", "socket,id=qmp,server=on,wait=off,path="+s.run(v.ID, "qmp"), "-mon", "chardev=qmp,mode=control",
 		"-device", "virtio-serial-pci", "-chardev", "socket,id=agent,server=on,wait=off,path="+s.run(v.ID, "agent"), "-device", "virtserialport,chardev=agent,name=org.qemu.guest_agent.0",
@@ -126,6 +126,10 @@ func (s *Service) args(v VM, tap bool, load string) []string {
 		out = append(out, "-blockdev", node(map[string]any{"node-name": "cd", "driver": "raw", "read-only": true, "file": file(v.ISO)}))
 	}
 	out = append(out, "-device", cd)
+	if _, err := os.Stat(v.Drivers); v.Virtio && v.Drivers != "" && err == nil { // Windows Setup loads the disk driver from it
+		out = append(out, "-blockdev", node(map[string]any{"node-name": "drivers", "driver": "raw", "read-only": true, "file": file(v.Drivers)}),
+			"-device", "ide-cd,id=cd1,bus=ide.2,drive=drivers")
+	}
 	if win {
 		if !v.BIOS {
 			out = append(out, "-global", "driver=cfi.pflash01,property=secure,value=on")
@@ -199,7 +203,11 @@ func (s *Service) launch(ctx context.Context, v VM, load string) error {
 		return err
 	}
 	if v.Kind == "windows" {
-		if err := s.burn(v); err != nil {
+		// the account and inbox exist before Windows boots, so the disc it reads already lets the tools connect
+		if err := s.account(ctx, v); err != nil {
+			slog.Warn("vm share", "vm", v.ID, "err", err)
+		}
+		if err := errors.Join(s.burn(v), s.post(v)); err != nil {
 			return err
 		}
 	}
@@ -207,8 +215,8 @@ func (s *Service) launch(ctx context.Context, v VM, load string) error {
 	if err != nil {
 		return err
 	}
-	// first open the network card and security chip, and for passthrough wait until the system allows locking memory, then switch to QEMU
-	script := `n=3; for t in $1; do eval "exec $n<>$t" || exit 1; n=$((n+1)); done; n=0; while [ "$4" != 0 ] && [ "$(ulimit -l)" != unlimited ] && [ "$(ulimit -l)" -lt "$4" ]; do n=$((n+1)); [ $n -lt 100 ] || exit 1; sleep .1; done; [ -z "$2" ] || swtpm socket --tpm2 --tpmstate "dir=$2" --ctrl "type=unixio,path=$3" --terminate --daemon || exit 1; shift 4; exec "$@"`
+	// first open the network cards, and for passthrough wait until the system allows locking memory, then switch to the runner (Run), which starts the security chip and QEMU
+	script := `n=3; for t in $1; do eval "exec $n<>$t" || exit 1; n=$((n+1)); done; n=0; while [ "$2" != 0 ] && [ "$(ulimit -l)" != unlimited ] && [ "$(ulimit -l)" -lt "$2" ]; do n=$((n+1)); [ $n -lt 100 ] || exit 1; sleep .1; done; shift 2; exec "$@"`
 	tpm, lock := "", 0
 	if len(v.pci()) > 0 {
 		lock = v.RAM + 1024
@@ -219,11 +227,16 @@ func (s *Service) launch(ctx context.Context, v VM, load string) error {
 			return err
 		}
 	}
+	nics, tpmSock := strings.Fields(strings.Join(taps, " ")), ""
+	if tpm != "" {
+		tpmSock = s.tpm(v.ID)
+	}
 	_ = exec.CommandContext(ctx, "systemctl", "--user", "reset-failed", unit(v.ID)).Run()
 	// Type=exec: return only once the process has really started, otherwise systemd would revert the memory limits lifted afterwards
 	cmd := append([]string{"--user", "--quiet", "--collect", "--expand-environment=no", "--service-type=exec", "--unit=" + unit(v.ID), "--description=YesNAS VM " + v.ID,
 		"--property=TimeoutStopSec=90", "--property=KillMode=mixed", "--property=ExecStop=" + exe + " vm-down " + s.run(v.ID, "qmp"),
-		"--", "/bin/sh", "-c", script, "sh", strings.TrimSpace(strings.Join(taps, " ")), tpm, s.tpm(v.ID), strconv.Itoa(lock << 10)}, s.args(v, net.Tap != "", load)...)
+		"--", "/bin/sh", "-c", script, "sh", strings.Join(nics, " "), strconv.Itoa(lock << 10),
+		exe, "vm-run", strconv.Itoa(len(nics)), tpm, tpmSock, s.run(v.ID, "events")}, s.args(v, net.Tap != "", load)...)
 	if b, err := exec.CommandContext(ctx, "systemd-run", cmd...).CombinedOutput(); err != nil {
 		slog.Error("start vm", "err", err, "out", string(b))
 		return errors.New("Couldn't start")

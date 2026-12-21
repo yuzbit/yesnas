@@ -58,8 +58,8 @@ function Name({ vm: v }: { vm: Vm }) {
 /** One resource: name and settings on top, current usage below */
 function Tile({ label, set, wide, children }: { label: string; set: ReactNode; wide?: boolean; children: ReactNode }) {
   return (
-    <section className={cn('card flex min-w-0 flex-col justify-between gap-1 rounded-2xl px-4 pt-2.5 pb-4', wide && 'max-sm:col-span-2')}>
-      <div className="flex h-8 items-center justify-between gap-2 text-[13px]">
+    <section className={cn('card card-pad flex min-w-0 flex-col justify-between gap-1 rounded-2xl', wide && 'max-sm:col-span-2')}>
+      <div className="flex h-5 items-center justify-between gap-2 text-[13px]">
         <h2 className="shrink-0">{label}</h2>
         <div className="-mr-2 min-w-0 text-sub">{set}</div>
       </div>
@@ -138,6 +138,8 @@ export function VmPage({ vm: v, onConsole }: { vm: Vm; onConsole: () => void }) 
   const [ip, setIp] = useState<IpTarget | null>(null)
   useEffect(() => void window.scrollTo(0, 0), [])
   const on = v.state === 'running'
+  // the system inside says it uses much less than the VM holds on the NAS, as Windows does after touching all its memory at startup
+  const held = on && v.guest > 0 && v.mem > v.guest * 1.2
   const [usage, setUsage] = useState<VmUsage | null>(null)
   usePoll(() => loadUsage(v.id).then(setUsage, () => {}), on ? 3000 : 0)
   if (!on && usage) setUsage(null)
@@ -195,8 +197,9 @@ export function VmPage({ vm: v, onConsole }: { vm: Vm; onConsole: () => void }) 
             label={t`Memory`}
             set={<span className="px-2">{ramOptions(info, v.ram).find((o) => o.id === String(v.ram))?.name}</span>}
           >
-            <Figure text={on ? mem(v.mem) : '—'} className="text-2xl leading-8" />
-            <UsageChart points={usage?.points} label={t`Memory`} series={MEM} max={v.ram * 2 ** 20} format={mem} height={52} />
+            <Figure text={on ? mem(v.guest || v.mem) : '—'} className="text-2xl leading-8" />
+            {held && <div className="truncate text-xs leading-4 text-sub">{t`${mem(v.mem)} on the NAS`}</div>}
+            <UsageChart points={usage?.points} label={t`Memory`} series={MEM} max={v.ram * 2 ** 20} format={mem} height={held ? 36 : 52} />
           </Tile>
           <Tile wide label={t`Disk`} set={<span className="px-2">{v.disk} GB</span>}>
             <Figure text={size(v.used)} className={cn('text-2xl leading-8', v.used / 2 ** 30 / v.disk >= 0.9 && 'text-warn')} />

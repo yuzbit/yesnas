@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useEdit } from '../../api/access'
+import { usePlace } from '../../api/place'
 import { loadSharing, sharing } from '../../api/sharing'
 import { loadDisks, loadIsos, vmCall, vmInfo, type Iso, type Vm, type VmDisk, type VmFolder } from '../../api/vms'
 import { Checkbox, Field, Input, Segmented, Select } from '../../components/form'
@@ -134,6 +135,7 @@ export function Hardware({ vm: v, onIp }: { vm: Vm; onIp: (t: IpTarget) => void 
   const [adding, setAdding] = useState<'' | 'disk' | 'nic' | 'folder' | 'device'>('')
   const [using, setUsing] = useState<VmFolder | null>(null)
   const off = v.state === 'stopped'
+  const where = usePlace() // Pool name/folder rather than /mnt/pool6/...
   const still = !SETTLED.includes(v.state)
   const info = useStore(vmInfo)
   // CPU and memory are set here too, so every setting is in this one list
@@ -170,7 +172,7 @@ export function Hardware({ vm: v, onIp }: { vm: Vm; onIp: (t: IpTarget) => void 
       id: f.id,
       icon: ICON.folder,
       name: base(f.path),
-      sub: [t`Shared folders`, f.readonly && t`Read-only`, v.kind === 'windows' && !v.tools && t`Installs automatically at the desktop`],
+      sub: [where(f.path), f.readonly && t`Read-only`, v.kind === 'windows' && !v.tools && t`Install the YesNAS tools from the screen window`],
       locked: false,
       extra: v.kind === 'linux' && (
         <Button size="sm" variant="ghost" onClick={() => setUsing(f)}>
@@ -222,7 +224,7 @@ export function Hardware({ vm: v, onIp }: { vm: Vm; onIp: (t: IpTarget) => void 
         <Item icon={RAM} name={t`Memory`} sub="">
           <Select size="sm" label={t`Memory`} className={PLAIN} disabled={still || !edit} value={String(v.ram)} onChange={(n) => set({ ram: +n })} options={ramOptions(info, v.ram)} />
         </Item>
-        <Item icon={ICON.disk} name={t`System drive`} sub={v.dir}>
+        <Item icon={ICON.disk} name={t`System drive`} sub={where(v.dir)}>
           <span className="px-2">{v.disk} GB</span>
         </Item>
         {disks.map(row)}

@@ -19,6 +19,7 @@ If LCase(WScript.ScriptFullName) <> LCase(me_) Then
   If Err.Number <> 0 Then
     MsgBox "Installation failed: " & Err.Description, 48, "YesNAS"
   Else
+    Memory
     sh.Run "wscript.exe """ & me_ & """"
     If WScript.Arguments.Count = 0 Then MsgBox "Installed. The shared folders will appear in This PC and connect automatically at each login.", 64, "YesNAS"
   End If
@@ -39,6 +40,18 @@ Do
   If box <> "" Then Receive
   WScript.Sleep 1000
 Loop
+
+' The memory driver lets Windows tell the NAS how much memory it really uses. Installed once from the disc, which asks for administrator rights.
+Sub Memory()
+  Dim msi, x
+  On Error Resume Next
+  msi = fso.BuildPath(fso.GetParentFolderName(WScript.ScriptFullName), "VIRTIO.MSI")
+  If Not fso.FileExists(msi) Then Exit Sub
+  For Each x In GetObject("winmgmts:").ExecQuery("select Name from Win32_Service where Name='BalloonService'")
+    Exit Sub
+  Next
+  CreateObject("Shell.Application").ShellExecute "msiexec.exe", "/i """ & msi & """ /qn /norestart ADDLOCAL=FE_balloon_driver", "", "runas", 0
+End Sub
 
 ' End the old version that is running
 Sub StopOld()
@@ -69,7 +82,7 @@ Sub Receive()
     Exit Sub
   End If
   For Each x In f.Files
-    If LCase(x.Name) <> "yesnas-clip.txt" Then
+    If Left(LCase(x.Name), 7) <> "yesnas-" Then
       to_ = Spot(x.Name)
       Err.Clear
       x.Copy to_, False
@@ -77,7 +90,7 @@ Sub Receive()
     End If
   Next
   For Each x In f.SubFolders
-    If LCase(x.Name) <> "yesnas-ping" Then
+    If Left(LCase(x.Name), 7) <> "yesnas-" Then
       to_ = Spot(x.Name)
       Err.Clear
       x.Copy to_, False
@@ -101,12 +114,15 @@ Function Spot(name)
   Loop
 End Function
 
-' If the script on the disc has been updated, switch to the new one
-Sub Renew(disc)
+' If the script on the NAS has been updated, switch to the new one; a local copy runs, as Windows may ask before running a script from the network
+Sub Renew(src)
   On Error Resume Next
-  If fso.GetFile(disc).Size <> fso.GetFile(me_).Size And Err.Number = 0 Then
-    sh.Run "wscript.exe """ & disc & """ /q"
-    WScript.Quit
+  If fso.GetFile(src).Size <> fso.GetFile(me_).Size And Err.Number = 0 Then
+    fso.CopyFile src, home & "\next.vbs", True
+    If Err.Number = 0 Then
+      sh.Run "wscript.exe """ & home & "\next.vbs"" /q"
+      WScript.Quit
+    End If
   End If
 End Sub
 
@@ -121,11 +137,22 @@ Function ReadList()
           Set f = fso.OpenTextFile(d.DriveLetter & ":\LIST.TXT", 1, False, -1)
           ReadList = f.ReadAll
           f.Close
-          Renew d.DriveLetter & ":\YESNAS.VBS"
+          If box = "" Then Renew d.DriveLetter & ":\YESNAS.VBS"
         End If
       End If
     End If
   Next
+  ' Windows reads the disc as it was at boot; later changes come through the inbox
+  If box <> "" Then
+    Err.Clear
+    Set f = fso.OpenTextFile(box & "\yesnas-list.txt", 1, False, -1)
+    If Err.Number = 0 Then
+      d = f.ReadAll
+      f.Close
+      If d <> "" Then ReadList = d
+    End If
+    If fso.FileExists(box & "\yesnas-script.vbs") Then Renew box & "\yesnas-script.vbs"
+  End If
 End Function
 
 ' List: the first line has the account, password and inbox, the second line the NAS address, and each following line one share and its display name

@@ -384,7 +384,8 @@ func (s *Service) noteAccess(d doc, spec shares.Spec) {
 		names[u.ID] = u.Name
 	}
 	out := map[string][]auth.Folder{}
-	for i, y := range spec.Shares {
+	// the first ones follow d.Shares; the VMs' own folders come after, for their accounts only
+	for i, y := range spec.Shares[:min(len(spec.Shares), len(d.Shares))] {
 		p := s.path(d.Shares[i])
 		if p == "" {
 			continue
@@ -480,6 +481,16 @@ func (s *Service) KeptDir() string {
 	id := shares.Kept()
 	for _, v := range s.volumes() {
 		if id != "" && v.Pool == id {
+			return v.Path
+		}
+	}
+	return ""
+}
+
+// PoolDir is the first storage pool other than the system drive, where new apps go by default; empty when there is none.
+func (s *Service) PoolDir() string {
+	for _, v := range s.volumes() {
+		if v.Pool != shares.System {
 			return v.Path
 		}
 	}

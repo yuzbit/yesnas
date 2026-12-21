@@ -1,7 +1,8 @@
 package vm
 
 // Shared folders in Windows. Windows has no driver ready to use, so, as with other VM software, a tool must be installed inside once:
-// the VM has a "YesNAS" disc, and after installation it connects the folders as drives at every login. Setup.go installs it automatically, or you can double-click the disc.
+// the VM has a "YesNAS" disc, and after installation it connects the folders as drives at every login. The user installs it from the screen window (setup.go types the command), or double-clicks the disc.
+// Windows reads the disc as it was at boot and does not notice it being changed, so later changes to the list and the script reach it through its inbox.
 // Folders are accessed through Samba; each VM has its own account and can see only the folders given to it.
 
 import (
@@ -39,9 +40,7 @@ func (s *Service) Guests() (out []sharing.Guest) {
 		for _, f := range v.Folders {
 			g.Folders = append(g.Folders, sharing.GuestFolder{Name: f.share(), Path: f.Path, RO: f.RO})
 		}
-		if v.Inbox {
-			g.Folders = append(g.Folders, sharing.GuestFolder{Name: v.boxName(), Path: v.inbox()})
-		}
+		g.Folders = append(g.Folders, sharing.GuestFolder{Name: v.boxName(), Path: v.inbox()})
 		out = append(out, g)
 	}
 	return out
@@ -81,6 +80,9 @@ func (s *Service) grant(ctx context.Context, id string) error {
 	if err := s.burn(v); err != nil {
 		return err
 	}
+	if err := s.post(v); err != nil {
+		return err
+	}
 	err = qmp(ctx, s.run(v.ID, "qmp"), func(do func(string, any, any) error) error {
 		return do("blockdev-change-medium", map[string]any{"id": "tools", "filename": s.run(v.ID, "tools.iso"), "format": "raw", "read-only-mode": "read-only", "force": true}, nil)
 	})
@@ -96,30 +98,56 @@ func (s *Service) burn(v VM) error {
 	if err != nil {
 		return err
 	}
+	files := []discFile{
+		{"AUTORUN.INF", []byte("[autorun]\r\nshellexecute=YESNAS.VBS\r\naction=YesNAS\r\nshell=install\r\nshell\\install=YesNAS\r\nshell\\install\\command=wscript.exe YESNAS.VBS\r\nlabel=YesNAS\r\n")},
+		{"LIST.TXT", wide(listText(v, pass))},
+	}
+	if b, err := os.ReadFile(s.driver()); err == nil { // the script installs it; not there yet while downloading
+		files = append(files, discFile{"VIRTIO.MSI", b})
+	}
+	b := disc("YESNAS", append(files, discFile{"YESNAS.VBS", wide(script)}))
+	p := s.run(v.ID, "tools.iso")
+	if err := os.WriteFile(p+".new", b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(p+".new", p)
+}
+
+// listText: the first line has the account, password and inbox, the second the NAS addresses, and each following line one share and its display name.
+func listText(v VM, pass string) string {
 	// on the network shared with the NAS, 10.0.2.2 is the NAS. Windows can use only one account per address; when already connected with another account, switch to the name
 	host, _ := os.Hostname()
 	servers := []string{storage.LanAddr(), host + ".local"}
 	if v.Net == "nat" {
 		servers = append([]string{"10.0.2.2"}, servers...)
 	}
-	login := v.guestName() + "\t" + pass
-	if v.Inbox {
-		login += "\t" + v.boxName()
-	}
-	list := []string{login, strings.Join(servers, "\t")}
+	list := []string{v.guestName() + "\t" + pass + "\t" + v.boxName(), strings.Join(servers, "\t")}
 	for _, f := range v.Folders {
 		list = append(list, f.share()+"\t"+filepath.Base(f.Path))
 	}
-	b := disc("YESNAS", []discFile{
-		{"AUTORUN.INF", []byte("[autorun]\r\nshellexecute=YESNAS.VBS\r\naction=YesNAS\r\nshell=install\r\nshell\\install=YesNAS\r\nshell\\install\\command=wscript.exe YESNAS.VBS\r\nlabel=YesNAS\r\n")},
-		{"LIST.TXT", wide(strings.Join(list, "\n") + "\n")},
-		{"YESNAS.VBS", wide(script)},
-	})
-	p := s.run(v.ID, "tools.iso")
-	if err := os.WriteFile(p+".new", b, 0o600); err != nil {
+	return strings.Join(list, "\n") + "\n"
+}
+
+// post puts the current list and script in the inbox, where the running tools pick them up.
+func (s *Service) post(v VM) error {
+	pass, err := v.password()
+	if err != nil {
 		return err
 	}
-	return os.Rename(p+".new", p)
+	if err := os.MkdirAll(v.inbox(), 0o700); err != nil {
+		return err
+	}
+	for name, b := range map[string][]byte{listName: wide(listText(v, pass)), scriptName: wide(script)} {
+		tmp := filepath.Join(v.drops(), "post-"+newID())
+		if err := os.WriteFile(tmp, b, 0o600); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, filepath.Join(v.inbox(), name)); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+	}
+	return nil
 }
 
 // wide converts to the UTF-16 that Windows scripts understand.

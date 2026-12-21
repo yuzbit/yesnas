@@ -28,13 +28,15 @@ import (
 	"yesnas/internal/vmhost"
 )
 
-// folder is the folder in a storage pool that holds VMs
-var folder = func() string {
-	if shares.Live() {
-		return "VMs"
+// vmsIn is the folder in a storage pool that holds VMs: VMs, or the Chinese one where an older version already made it
+func vmsIn(pool string) string {
+	if old := filepath.Join(pool, i18n.DiskVMs); !shares.Live() {
+		if st, err := os.Stat(old); err == nil && st.IsDir() {
+			return old
+		}
 	}
-	return i18n.DiskVMs // folder name on disk
-}()
+	return filepath.Join(pool, "VMs")
+}
 
 const (
 	key     = "vms"
@@ -78,14 +80,16 @@ type VM struct {
 	// has the standard serial port ttyS0; only systems whose kernel parameters have console=ttyS0 can start. Like Serial, cannot be added when there is a snapshot created at boot
 	UART bool `json:"uart,omitempty"`
 
-	Import  string `json:"import"`  // file still to import; empty once imported
-	CDFirst bool   `json:"cdFirst"` // boot from the disc first
-	Unsafe  bool   `json:"unsafe"`  // Windows does not check the system signature, and modified images can also boot; ones created earlier do not have it
-	BIOS    bool   `json:"bios"`    // legacy boot, not UEFI
-	Tools   bool   `json:"tools"`   // the shared folder tools are already installed in Windows
-	ToolsV  int    `json:"toolsV"`  // version of the tools
-	Inbox   bool   `json:"inbox"`   // can receive text and files from the console
-	SATA    bool   `json:"sata"`    // system drive uses SATA and network card uses Intel; always so for Windows
+	Import  string `json:"import"`            // file still to import; empty once imported
+	CDFirst bool   `json:"cdFirst"`           // boot from the disc first
+	Unsafe  bool   `json:"unsafe"`            // Windows does not check the system signature, and modified images can also boot; ones created earlier do not have it
+	BIOS    bool   `json:"bios"`              // legacy boot, not UEFI
+	Tools   bool   `json:"tools"`             // the shared folder tools are already installed in Windows
+	ToolsV  int    `json:"toolsV"`            // version of the tools
+	Inbox   bool   `json:"inbox"`             // can receive text and files from the console
+	SATA    bool   `json:"sata"`              // system drive uses SATA and network card uses Intel; always so for Windows unless Virtio
+	Virtio  bool   `json:"virtio,omitempty"`  // Windows with the virtio disk and network card (see Defaults)
+	Drivers string `json:"drivers,omitempty"` // the virtio driver disc, inserted as a second disc
 }
 
 // now is the running state.
@@ -95,11 +99,13 @@ type now struct {
 	IP      string            `json:"ip"`
 	IPs     map[string]string `json:"ips"` // IPs of the additional network cards
 	Since   int64             `json:"startedAt"`
-	Used    int64             `json:"used"` // actual disk usage
-	Mem     int64             `json:"mem"`  // memory actually used on the NAS, bytes
+	Used    int64             `json:"used"`  // actual disk usage
+	Mem     int64             `json:"mem"`   // memory actually used on the NAS, bytes
+	Guest   int64             `json:"guest"` // memory the system inside says it uses, bytes; 0 when it doesn't say
 	Pct     float64           `json:"pct"`
 	Error   string            `json:"error"`
 	Pending bool              `json:"pending"` // hardware changes need a restart to take effect
+	Desk    bool              `json:"desk"`    // Windows has reached its desktop since it started; until then its shortcuts and the tools can't work
 	TTY     bool              `json:"tty"`     // the text console is usable
 	busy    string            // the state matching the operation in progress
 	until   time.Time
@@ -128,12 +134,16 @@ type View struct {
 }
 
 type Info struct {
-	VMs    []View   `json:"vms"`
-	Setup  string   `json:"setup"` // command when not yet installed
-	Cores  int      `json:"cores"`
-	Memory int      `json:"memory"` // MB
-	Images []Image  `json:"images"`
-	Places []string `json:"places"` // default folders to store VMs
+	VMs      []View   `json:"vms"`
+	Setup    string   `json:"setup"` // command when not yet installed
+	Cores    int      `json:"cores"`
+	Memory   int      `json:"memory"` // MB
+	Images   []Image  `json:"images"`
+	Places   []string `json:"places"` // default folders to store VMs
+	Slow     []string `json:"slow"`   // the places on a pool with a hard drive
+	Place    string   `json:"place"`  // where a new VM goes
+	Free     int      `json:"free"`   // memory the NAS has available now, MB
+	Defaults Defaults `json:"defaults"`
 }
 
 type Recorder interface {
@@ -152,6 +162,8 @@ type Volumes interface {
 }
 
 type Service struct {
+	Drives func(mount string) []string // kinds of the drives under a pool (NVMe, SSD, HDD, USB); nil when unknown
+
 	store   *settings.Store
 	vols    Volumes
 	rec     Recorder
@@ -162,8 +174,10 @@ type Service struct {
 	state   string // security chip data
 	wake    chan struct{}
 
-	boxes  sync.Mutex // opening the inbox; before typing
-	typing sync.Mutex // typing for the user
+	boxes   sync.Mutex       // opening the inbox; before typing
+	typing  sync.Mutex       // typing for the user
+	granted map[string]bool  // VMs whose inbox account was set up in this run; under boxes
+	desks   map[string]int64 // Windows VMs whose desktop has appeared, with the start they belong to; under mu
 
 	hw sync.Mutex // handing over passthrough hardware; before mu
 
@@ -176,6 +190,8 @@ type Service struct {
 	cancel map[string]context.CancelFunc
 	ready  bool
 	last   []byte
+
+	defaults Defaults
 }
 
 func New(ctx context.Context, p *settings.Store, v Volumes, r Recorder, j Jobs, pub Publisher, state string) (*Service, error) {
@@ -184,6 +200,9 @@ func New(ctx context.Context, p *settings.Store, v Volumes, r Recorder, j Jobs, 
 		run = fmt.Sprintf("/run/user/%d", os.Getuid())
 	}
 	s := &Service{store: p, vols: v, rec: r, jobs: j, pub: pub, ctx: ctx, sockets: filepath.Join(run, "yesnas-vm"), state: filepath.Join(state, "vm"), wake: make(chan struct{}, 1), live: map[string]*now{}, ttys: map[string]*tty{}, cancel: map[string]context.CancelFunc{}}
+	if err := s.loadDefaults(ctx); err != nil {
+		return nil, err
+	}
 	return s, p.Load(ctx, key, &s.list)
 }
 
@@ -200,7 +219,8 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 	go s.boot(ctx)
-	go s.installer(ctx)
+	go s.keepDriver(ctx)
+	go s.watchDesks(ctx)
 	for {
 		s.look(ctx)
 		select {
@@ -272,11 +292,16 @@ func (s *Service) look(ctx context.Context) {
 		state := "stopped"
 		var st struct{ Status string }
 		var disks blocks
+		var guest int64
 		err := qmp(ctx, s.run(v.ID, "qmp"), func(do func(string, any, any) error) error {
 			if err := do("query-status", nil, &st); err != nil {
 				return err
 			}
-			return do("query-blockstats", nil, &disks)
+			if err := do("query-blockstats", nil, &disks); err != nil {
+				return err
+			}
+			guest = guestMem(do)
+			return nil
 		})
 		switch {
 		case err == nil && (st.Status == "paused" || st.Status == "suspended"):
@@ -284,6 +309,8 @@ func (s *Service) look(ctx context.Context) {
 		case err == nil:
 			state = "running"
 		case !errors.Is(err, errOff): // busy, such as saving a snapshot
+			state = ""
+		case exists(s.run(v.ID, "restarting")): // restarting: the next QEMU is starting (see Run)
 			state = ""
 		}
 		term := state == "running" && v.Serial && s.watchTTY(v.ID)
@@ -330,13 +357,15 @@ func (s *Service) look(ctx context.Context) {
 			if n.started && was != "stopped" {
 				s.rec.Record(events.Info, source, v.Name+" shut down")
 			}
-			n.Load, n.Mem, n.IP, n.Since, n.ticks, n.started = 0, 0, "", 0, 0, false
+			n.Load, n.Mem, n.Guest, n.IP, n.Since, n.ticks, n.started = 0, 0, 0, "", 0, 0, false
 			n.usage = usage{}
 		} else if state == "running" || state == "paused" {
 			n.started, n.freed = true, false
 			n.measure(s.run(v.ID, "pid"), v.CPU)
+			n.Desk = v.Kind == "windows" && s.desks[v.ID] == n.Since && n.Since != 0
 			if err == nil {
-				n.usage.add(time.Now(), disks.count(v), n.Load, n.Mem)
+				n.Guest = guest
+				n.usage.add(time.Now(), disks.count(v), n.Load, cmp.Or(n.Guest, n.Mem))
 			}
 		}
 		s.mu.Unlock()

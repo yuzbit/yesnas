@@ -57,6 +57,7 @@ func (s *Service) setup(ctx context.Context) string {
 
 func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/vms", func(w http.ResponseWriter, r *http.Request) { httpx.JSON(w, translated(r, s.info(r.Context()))) })
+	mux.HandleFunc("PUT /api/v1/vms/defaults", s.saveDefaults)
 	mux.HandleFunc("GET /api/v1/vms/isos", func(w http.ResponseWriter, r *http.Request) {
 		httpx.JSON(w, s.search(r.Context(), func(n string) bool { return strings.EqualFold(filepath.Ext(n), ".iso") }))
 	})
@@ -103,10 +104,18 @@ func (s *Service) reply(w http.ResponseWriter, r *http.Request, fn func([]byte) 
 }
 
 func (s *Service) info(ctx context.Context) Info {
-	out := Info{VMs: s.views(), Setup: s.setup(ctx), Cores: runtime.NumCPU(), Memory: meminfo("MemTotal"), Images: Images, Places: []string{}}
+	s.mu.Lock()
+	d := s.defaults
+	s.mu.Unlock()
+	out := Info{VMs: s.views(), Setup: s.setup(ctx), Cores: runtime.NumCPU(), Memory: meminfo("MemTotal"), Free: memFree(), Images: Images, Places: []string{}, Slow: []string{}, Defaults: d}
 	for _, v := range s.places() {
-		out.Places = append(out.Places, filepath.Join(v.Path, folder))
+		p := vmsIn(v.Path)
+		out.Places = append(out.Places, p)
+		if s.slow(p) {
+			out.Slow = append(out.Slow, p)
+		}
 	}
+	out.Place = s.spot(d)
 	return out
 }
 

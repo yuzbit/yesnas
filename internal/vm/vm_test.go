@@ -47,7 +47,7 @@ func TestDownload(t *testing.T) {
 // Delete only recognizes folders it created itself.
 func TestWipe(t *testing.T) {
 	s, dir := &Service{sockets: t.TempDir(), state: t.TempDir()}, t.TempDir()
-	mine, other := filepath.Join(dir, folder, "a-abcdefgh"), filepath.Join(dir, folder, "a-hgfedcba")
+	mine, other := filepath.Join(vmsIn(dir), "a-abcdefgh"), filepath.Join(vmsIn(dir), "a-hgfedcba")
 	_ = os.MkdirAll(mine, 0o755)
 	_ = os.MkdirAll(other, 0o755)
 	s.wipe(VM{ID: "abcdefgh", Dir: other})

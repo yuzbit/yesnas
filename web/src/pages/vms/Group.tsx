@@ -7,9 +7,9 @@ import { cn } from '../../lib/cn'
 export function Group({ title, action, children }: { title: string; action: ReactNode; children: ReactNode }) {
   return (
     <section className="card min-w-0 overflow-hidden rounded-2xl">
-      <div className="flex h-12 items-center justify-between border-b border-edge pr-3 pl-5">
-        <h2 className="text-sm font-medium">{title}</h2>
-        {action}
+      <div className="card-pad flex items-center justify-between border-b border-edge">
+        <h2 className="text-sm leading-5 font-medium">{title}</h2>
+        <div className="-my-1.5 -mr-2">{action}</div>
       </div>
       <ul className="divide-y divide-edge">{children}</ul>
     </section>

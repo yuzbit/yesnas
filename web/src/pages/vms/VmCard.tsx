@@ -126,7 +126,7 @@ function Metrics({ vm: v }: { vm: Vm }) {
   return (
     <>
       <Metric text={on ? `${v.cpu} %` : '—'} label={t`CPU · ${v.vcpu} cores`} pct={on ? v.cpu : 0} />
-      <Metric text={on ? mem(v.mem) : '—'} label={t`Memory · ${gb(v.ram)}`} pct={on ? (v.mem / 2 ** 20 / v.ram) * 100 : 0} />
+      <Metric text={on ? mem(v.guest || v.mem) : '—'} label={t`Memory · ${gb(v.ram)}`} pct={on ? ((v.guest || v.mem) / 2 ** 20 / v.ram) * 100 : 0} />
       <Metric text={size(v.used)} label={t`Disk · ${v.disk} GB`} pct={(v.used / 2 ** 30 / v.disk) * 100} />
     </>
   )
@@ -153,7 +153,7 @@ export function VmCard({ vm: v, onOpen, onConsole }: { vm: Vm; onOpen: () => voi
         <div className="@2xl:order-last">
           <Stage vm={v} onConsole={onConsole} />
         </div>
-        <div className="flex min-w-0 flex-col p-4 @2xl:p-6">
+        <div className="card-pad flex min-w-0 flex-col">
           <div className="flex items-center justify-between gap-3">
             <h3 className="min-w-0 truncate text-lg leading-7 font-semibold tracking-tight @2xl:text-[22px]">
               <button type="button" onClick={onOpen}>

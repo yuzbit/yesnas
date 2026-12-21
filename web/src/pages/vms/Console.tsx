@@ -1,14 +1,15 @@
 import type RFB from '@novnc/novnc'
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
-import type { Vm } from '../../api/vms'
+import { loadVms, type Vm } from '../../api/vms'
 import { dropped, pick, upload, type Picked } from '../../api/upload'
 import { Icon } from '../../components/Icon'
 import { ICON } from '../../components/icons'
-import { Floating } from '../../components/overlay'
+import { Floating, Menu } from '../../components/overlay'
 import { Button } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { useLast, usePoll } from '../../lib/hooks'
-import { attempt, request } from '../../lib/http'
+import { confirm } from '../../lib/confirm'
+import { attempt, failed, request } from '../../lib/http'
 import { t } from '../../lib/i18n'
 import { saveFile } from '../../lib/save'
 import { toast } from '../../lib/toast'
@@ -16,10 +17,23 @@ import { CLEAR, consoleOf, isText, LIGHTS } from './actions'
 
 const VmTerm = lazy(() => import('./VmTerm'))
 
-/** On Mac ⌘R is left to the browser for refresh and not sent to the VM */
 const MAC = /Mac/.test(navigator.userAgent)
+// On a Mac, Command with these keys is Ctrl in Windows (copy, paste, undo...), as Mac people expect; with other keys it is the Windows key (Win+R, Win+E)
+const AS_CTRL = ['KeyA', 'KeyC', 'KeyF', 'KeyN', 'KeyO', 'KeyP', 'KeyS', 'KeyX', 'KeyY', 'KeyZ']
 const FULL = 'M6 11v7h7M18 13V6h-7'
 const UNFULL = 'M4 13h7v7M20 11h-7V4'
+// When to offer the tools again on this page, per VM: never once answered, a little later when Windows wasn't at its desktop yet
+const offered = new Map<string, number>()
+const AGAIN = 3 * 60_000
+// Windows shortcuts the browser may keep for itself (Safari always reloads on ⌘R): keysym and key code, pressed in order and released in reverse
+const WIN: [number, string] = [0xffeb, 'MetaLeft']
+const COMBOS: { label: () => string; hint: string; keys: [number, string][] }[] = [
+  { label: () => t`Start menu`, hint: 'Win', keys: [WIN] },
+  { label: () => t`Run`, hint: 'Win+R', keys: [WIN, [0x72, 'KeyR']] },
+  { label: () => t`File Explorer`, hint: 'Win+E', keys: [WIN, [0x65, 'KeyE']] },
+  { label: () => t`Show desktop`, hint: 'Win+D', keys: [WIN, [0x64, 'KeyD']] },
+  { label: () => t`Task Manager`, hint: 'Ctrl+Shift+Esc', keys: [[0xffe3, 'ControlLeft'], [0xffe1, 'ShiftLeft'], [0xff1b, 'Escape']] },
+]
 const KEYBOARD = 'M3 6h18v12H3zM7 10h.01M10.5 10h.01M14 10h.01M17.5 10h.01M8 14h8'
 
 // A phone's keyboard fires no usable key events, so what it types is read from a
@@ -86,6 +100,8 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
   const last = useRef('')
   const inner = useRef(false)
   const working = useRef(false)
+  // Command is down and no other key yet: let go alone, it is the Windows key (opens Start)
+  const cmd = useRef(false)
   const [over, setOver] = useState(false)
   useEffect(() => {
     const off = (e: FocusEvent) => e.isTrusted && (inner.current = false)
@@ -147,6 +163,17 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
     setText(!el || !!el.dataset.text)
     setDesk(!!el && !el.dataset.text)
   }
+  // Reconnect by itself while the VM runs: each restart, such as during a Windows install, starts its QEMU afresh and ends the connection
+  const running = vm?.state === 'running'
+  const [tries, setTries] = useState(0)
+  useEffect(() => {
+    if (state !== 'off' || !running || term) return
+    const id = setTimeout(() => {
+      setTries((n) => n + 1)
+      setAgain((n) => n + 1)
+    }, Math.min(1000 * 2 ** tries, 5000))
+    return () => clearTimeout(id)
+  }, [state, running, tries, term])
   useEffect(() => {
     if (!vid) return
     setState('wait')
@@ -161,6 +188,7 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
         r.addEventListener('connect', () => {
           if (!live) return
           setState('on')
+          setTries(0)
           r.focus()
         })
         r.addEventListener('disconnect', () => live && setState('off'))
@@ -176,6 +204,13 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
       if (r) setTimeout(() => r.disconnect(), 380)
     }
   }, [vid, again, shown, term])
+  // Offer the tools once Windows is installed and has been up a while, so it is past the first-start setup
+  const ask =
+    !!vm && vm.kind === 'windows' && !term && state === 'on' && desk && !(vm.tools && vm.toolsV >= 2) && vm.desk && Date.now() > (offered.get(vm.id) ?? 0)
+  const offerRef = useRef<() => Promise<boolean>>(null)
+  useEffect(() => {
+    if (ask) void offerRef.current?.()
+  }, [ask])
   if (!v) return null
   const focus = () => (term ? box.current?.parentElement?.querySelector('textarea')?.focus() : rfb.current?.focus())
   const reset = () => {
@@ -204,13 +239,39 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
     if (!composing && (now.length < 10 || now.length > 400 || t.value.endsWith('\n'))) reset()
   }
   const win = v.kind === 'windows' && !term
-  /** The first use needs the tools installed in Windows first */
-  const first = () => !(v.inbox && v.tools && v.toolsV >= 2) && toast(t`Getting ready. Don't type yet.`, { desc: t`The first time takes 10–20 seconds` })
+  /** Sending things needs the tools in Windows; the user is asked to install them, never without asking */
+  const tools = v.tools && v.toolsV >= 2
+  const notYet = () => (toast(t`Available once Windows is at its desktop`), false)
+  const offer = async () => {
+    if (!v.desk) return notYet()
+    offered.set(v.id, Infinity)
+    const ok = await confirm({
+      title: t`Install the YesNAS tools in Windows?`,
+      desc: t`Once installed, you can move files and text between YesNAS and Windows, open shared folders, and see the memory actually in use.\n\nThe installation starts on its own. If Windows asks for permission, click Yes.`,
+      confirmText: t`Install`,
+      cancelText: t`Later`,
+    })
+    if (!ok) return false
+    toast(t`Installing. Don't type for a moment.`)
+    try {
+      await request(`/api/v1/vms/${v.id}/tools`, 'POST', {})
+      void loadVms()
+      toast.ok(t`YesNAS tools installed`)
+      return true
+    } catch (e) {
+      // Windows is still setting itself up after installing, or nobody has signed in yet: ask again a little later
+      if ((e as Error).message !== t`Sign in to the Windows desktop, then try again.`) return failed(e), false
+      offered.set(v.id, Date.now() + AGAIN)
+      toast(t`Windows isn't at its desktop yet`, { desc: t`You'll be asked again once you've signed in` })
+      return false
+    }
+  }
+  offerRef.current = offer
   const paste = async (t: string) => {
     if (working.current) return
     working.current = true
     const fresh = !!t && !inner.current && t !== last.current
-    if (fresh) first()
+    if (fresh && !tools && !(await offer())) return void (working.current = false)
     const ok = await attempt(request(`/api/v1/vms/${v.id}/paste`, 'POST', { text: fresh ? t : '' }))
     if (ok && fresh) last.current = t
     working.current = false
@@ -219,10 +280,17 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
     const list = await Promise.resolve(from).catch(() => null)
     if (!list) return void toast.error(t`Couldn't read the files`)
     if (!list.files.length && !list.dirs.length) return
-    first()
+    if (!tools && !(await offer())) return
     const r = await attempt(request<{ dir: string }>(`/api/v1/vms/${v.id}/drop`, 'POST', {}))
     if (!r || !(await upload(r.dir, list, '', true))) return
     await attempt(request(`/api/v1/vms/${v.id}/dropped`, 'POST', { dir: r.dir }), t`Sent to Windows`, t`Appears on the desktop in a few seconds`)
+  }
+  const press = (list: [number, string][]) => {
+    const r = rfb.current
+    if (!r) return
+    for (const [sym, code] of list) r.sendKey(sym, code, true)
+    for (const [sym, code] of [...list].reverse()) r.sendKey(sym, code, false)
+    r.focus()
   }
   const shot = () => rfb.current?.toBlob((b) => b && saveFile(b, `${v.name}.png`), 'image/png')
   const on = state === 'on'
@@ -270,26 +338,44 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
                 <button type="button" className={cn(tool, 'hidden pointer-coarse:flex')} disabled={!on} aria-label={t`Keyboard`} title={t`Keyboard`} onClick={() => keys.current?.focus()}>
                   <Icon d={KEYBOARD} size={17} stroke={1.6} />
                 </button>
-                <button
-                  type="button"
-                  className={cn(tool, 'flex-col text-[8px] leading-[9px] font-medium')}
-                  disabled={!on}
-                  aria-label="Ctrl+Alt+Del"
-                  title={t`Send Ctrl+Alt+Del`}
-                  onClick={() => rfb.current?.sendCtrlAltDel()}
-                >
-                  <span>Ctrl</span>
-                  <span>Alt</span>
-                  <span>Del</span>
-                </button>
+                {win ? (
+                  <Menu
+                    label={t`Windows shortcuts`}
+                    width={230}
+                    trigger={(p) => (
+                      <button type="button" className={tool} disabled={!on} title={t`Windows shortcuts`} {...p}>
+                        <Icon d={KEYBOARD} size={17} stroke={1.6} />
+                      </button>
+                    )}
+                    items={[
+                      // these do nothing before the desktop; Ctrl+Alt+Del is needed to sign in
+                      ...COMBOS.map((c) => ({ label: c.label(), hint: c.hint, disabled: !v.desk, onSelect: () => press(c.keys) })),
+                      { divider: true as const },
+                      { label: 'Ctrl+Alt+Del', onSelect: () => (rfb.current?.sendCtrlAltDel(), rfb.current?.focus()) },
+                    ]}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className={cn(tool, 'flex-col text-[8px] leading-[9px] font-medium')}
+                    disabled={!on}
+                    aria-label="Ctrl+Alt+Del"
+                    title={t`Send Ctrl+Alt+Del`}
+                    onClick={() => rfb.current?.sendCtrlAltDel()}
+                  >
+                    <span>Ctrl</span>
+                    <span>Alt</span>
+                    <span>Del</span>
+                  </button>
+                )}
                 {win && (
                   <button
                     type="button"
-                    className={tool}
+                    className={cn(tool, !v.desk && 'opacity-35')}
                     disabled={!on}
                     aria-label={t`Send files`}
                     title={t`Send files to the desktop, or drag them in`}
-                    onClick={() => pick(false, (p) => void put(p))}
+                    onClick={() => (v.desk ? pick(false, (p) => void put(p)) : notYet())}
                   >
                     <Icon d={ICON.upload} size={16} stroke={1.7} />
                   </button>
@@ -304,8 +390,33 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
         <div
           className={cn('relative min-h-0 overflow-clip', full ? 'flex-1' : 'aspect-(--ratio)')}
           onKeyDown={(e) => e.stopPropagation()}
+          onKeyUpCapture={(e) => {
+            if (!MAC || !win || !on || (e.code !== 'MetaLeft' && e.code !== 'MetaRight')) return
+            e.stopPropagation()
+            if (cmd.current) rfb.current?.sendKey(0xffeb, 'MetaLeft')
+            cmd.current = false
+          }}
           onKeyDownCapture={(e) => {
-            if (MAC && e.metaKey && e.key === 'r') return e.stopPropagation()
+            const r = rfb.current
+            const mac = MAC && win && on && !!r
+            if (mac && (e.code === 'MetaLeft' || e.code === 'MetaRight')) {
+              // the screen library would send Command as Alt; it is handled here instead
+              e.stopPropagation()
+              e.preventDefault()
+              cmd.current = true
+              return
+            }
+            if (mac && e.metaKey) cmd.current = false
+            if (mac && e.metaKey && !e.altKey && e.code !== 'KeyV' && /^(Key[A-Z]|Digit\d)$/.test(e.code)) {
+              e.stopPropagation()
+              e.preventDefault() // also keeps the browser from reloading on Command+R
+              if (e.code === 'KeyC' || e.code === 'KeyX') inner.current = true
+              const [sym, code] = AS_CTRL.includes(e.code) ? [0xffe3, 'ControlLeft'] : [0xffeb, 'MetaLeft']
+              r.sendKey(sym, code, true)
+              r.sendKey(e.code.slice(-1).toLowerCase().charCodeAt(0), e.code)
+              r.sendKey(sym, code, false)
+              return
+            }
             if (!win || !on || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return
             if (e.code === 'KeyC' || e.code === 'KeyX') inner.current = true
             if (e.code !== 'KeyV') return
@@ -359,10 +470,11 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
                   <VmTerm key={again} id={v.id} onState={(on) => setState(on ? 'on' : 'off')} />
                 </Suspense>
               )}
-              <div ref={box} className={cn('absolute inset-0 transition-opacity duration-200', text && CLEAR, !on && 'opacity-0', term && 'hidden')} />
+              {/* The picture from the small window stays under the live screen until that has fully appeared and drawn, so they never both show half through (Safari draws the first frame late) */}
               {poster && state !== 'off' && !term && (
-                <img src={poster} alt="" className={cn('pointer-events-none absolute inset-0 size-full object-contain transition-opacity duration-200', text && CLEAR, on && 'opacity-0 delay-200')} />
+                <img src={poster} alt="" className={cn('pointer-events-none absolute inset-0 size-full object-contain', text && CLEAR, on && 'opacity-0 transition-opacity delay-1000 duration-0')} />
               )}
+              <div ref={box} className={cn('absolute inset-0 transition-opacity duration-200', text && CLEAR, !on && 'opacity-0', term && 'hidden')} />
             </div>
           </div>
           {over && (
@@ -370,8 +482,8 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
           )}
           {(state === 'off' || (state === 'wait' && (!poster || term))) && (
             <div className="absolute inset-0 flex items-center justify-center gap-3 text-sm text-white/70">
-              {state === 'wait' ? t`Connecting…` : t`Disconnected`}
-              {state === 'off' && v.state === 'running' && (
+              {state === 'wait' ? t`Connecting…` : running && !term ? t`Reconnecting…` : t`Disconnected`}
+              {state === 'off' && v.state === 'running' && term && (
                 <Button size="sm" onClick={() => setAgain((n) => n + 1)}>
                   {t`Reconnect`}
                 </Button>

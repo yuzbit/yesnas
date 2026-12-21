@@ -20,18 +20,24 @@ import (
 )
 
 const (
-	toolsNow = 2 // tools version; 2 can receive files
-	clipName = "yesnas-clip.txt"
-	pingName = "yesnas-ping"
-	maxClip  = 1 << 20
+	toolsNow   = 3 // tools version; 3 also installs the memory driver
+	toolsInbox = 2 // the first version that can receive files
+	clipName   = "yesnas-clip.txt"
+	pingName   = "yesnas-ping"
+	listName   = "yesnas-list.txt"   // the current list of shares, as on the disc
+	scriptName = "yesnas-script.vbs" // the current tools, which replace older ones
+	maxClip    = 1 << 20
 )
 
 func (v VM) drops() string   { return filepath.Join(v.Dir, "drop") }
 func (v VM) inbox() string   { return filepath.Join(v.drops(), "ready") }
 func (v VM) boxName() string { return "vm-" + v.ID + "-in" }
-func (v VM) connected() bool { return v.Kind == "windows" && (len(v.Folders) > 0 || v.Inbox) }
+func (v VM) connected() bool { return v.Kind == "windows" } // every Windows VM has an account and an inbox, ready before the tools are installed
 
-// receive makes sure Windows can receive things; on first use it sets up the inbox and installs the tools, which takes more than ten seconds.
+// errNoTools: sending things needs the YesNAS tools in Windows, which the user installs from the screen window.
+var errNoTools = errors.New("Install the YesNAS tools in Windows first")
+
+// receive makes sure Windows can receive things.
 func (s *Service) receive(ctx context.Context, id string) (VM, error) {
 	v, n, err := s.find(id)
 	switch {
@@ -42,28 +48,35 @@ func (s *Service) receive(ctx context.Context, id string) (VM, error) {
 	case n.State != "running":
 		return v, errors.New("Start the VM first")
 	}
+	if !v.Tools || v.ToolsV < toolsInbox {
+		return v, errNoTools
+	}
+	return v, s.account(ctx, v)
+}
+
+// account sets up the VM's account and inbox once per run of YesNAS: a setup cut short earlier would otherwise leave Windows locked out for good.
+func (s *Service) account(ctx context.Context, v VM) error {
 	s.boxes.Lock()
 	defer s.boxes.Unlock()
-	if v, _, err = s.find(id); err != nil {
-		return v, err
+	if s.granted[v.ID] {
+		return nil
 	}
-	if err := os.MkdirAll(v.inbox(), 0o700); err != nil {
-		return v, errors.New("Couldn't prepare the transfer folder")
+	if err := s.grant(ctx, v.ID); err != nil {
+		return err
 	}
-	if v.Inbox && v.Tools && v.ToolsV >= toolsNow {
-		return v, nil
+	if s.granted == nil {
+		s.granted = map[string]bool{}
 	}
-	if err := s.edit(id, func(x *VM) { x.Inbox = true }); err != nil {
-		return v, err
+	s.granted[v.ID] = true
+	return nil
+}
+
+// install sets up the inbox, then installs the tools from the disc, when the user asks.
+func (s *Service) install(ctx context.Context, v VM) error {
+	if err := s.account(ctx, v); err != nil {
+		return err
 	}
-	if err := s.grant(ctx, id); err != nil {
-		if !v.Inbox {
-			_ = s.edit(id, func(x *VM) { x.Inbox = false })
-		}
-		return v, err
-	}
-	time.Sleep(3 * time.Second) // changed the disc; wait for Windows to recognize it
-	return v, s.putTools(ctx, v)
+	return s.putTools(ctx, v)
 }
 
 // nudge makes Windows look at the inbox again. It caches folder contents forever; only changes made through Samba notify it.
@@ -150,9 +163,7 @@ func (s *Service) arrive(ctx context.Context, id, dir string) error {
 			return errors.New("Couldn't send it to Windows")
 		}
 	}
-	if v.Inbox {
-		s.nudge(ctx, v)
-	}
+	s.nudge(ctx, v)
 	return os.Remove(dir)
 }
 

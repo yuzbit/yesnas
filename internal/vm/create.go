@@ -98,6 +98,12 @@ func (s *Service) create(ctx context.Context, b []byte) error {
 		}
 	}
 	v.Unsafe = v.Kind == "windows"
+	s.mu.Lock()
+	fast := s.defaults.Virtio
+	s.mu.Unlock()
+	if fast && v.Kind == "windows" && v.ISO != "" {
+		v.Virtio, v.Image = true, drivers // the driver disc downloads first, then the VM starts as usual
+	}
 	if err := makeDisk(ctx, v); err != nil {
 		s.wipe(v)
 		return err
@@ -122,7 +128,7 @@ func (s *Service) create(ctx context.Context, b []byte) error {
 // place checks the folder to store the VM; creates the default one if missing.
 func (s *Service) place(p string) (string, error) {
 	p = filepath.Clean(p)
-	if slices.ContainsFunc(s.places(), func(v sharing.Volume) bool { return p == filepath.Join(v.Path, folder) }) {
+	if slices.ContainsFunc(s.places(), func(v sharing.Volume) bool { return p == vmsIn(v.Path) }) {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			return "", err
 		}
@@ -184,19 +190,23 @@ func (s *Service) edit(id string, fn func(*VM)) error {
 func (s *Service) prepare(v VM) {
 	i := slices.IndexFunc(Images, func(x Image) bool { return x.ID == v.Image })
 	n := s.at(v.ID)
-	if i < 0 && v.Image != importing || s.cancel[v.ID] != nil {
+	if i < 0 && v.Image != importing && v.Image != drivers || s.cancel[v.ID] != nil {
 		return
 	}
 	n.State, n.Error, n.Pct = "preparing", "", 0
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.cancel[v.ID] = cancel
 	go func() {
-		what := "Download "
-		if v.Image == importing {
-			what = "Import "
+		what := "Download " + v.OS
+		switch v.Image {
+		case importing:
+			what = "Import " + v.OS
+		case drivers:
+			what = "Download the Windows virtio drivers"
 		}
-		step, gate, end := s.jobs.BeginGate(source, what+v.OS, v.Name)
+		step, gate, end := s.jobs.BeginGate(source, what, v.Name)
 		gate.Allow(v.Image != importing) // a broken download can resume; an import cannot
+		gate.OnStop(cancel)
 		got, err := s.fetch(ctx, v, func(p float64) {
 			step(p)
 			s.mu.Lock()
@@ -212,7 +222,7 @@ func (s *Service) prepare(v VM) {
 		end(err)
 		if err == nil {
 			err = s.edit(v.ID, func(x *VM) {
-				x.ISO, x.Image, x.Import, x.Disk, x.Disks, x.BIOS = got.ISO, "", "", got.Disk, got.Disks, got.BIOS
+				x.ISO, x.Image, x.Import, x.Disk, x.Disks, x.BIOS, x.Drivers = got.ISO, "", "", got.Disk, got.Disks, got.BIOS, got.Drivers
 			})
 		}
 		s.mu.Lock()
@@ -240,14 +250,20 @@ func (s *Service) fetch(ctx context.Context, v VM, step func(float64)) (VM, erro
 	if v.Image == importing {
 		return s.bring(ctx, v, step)
 	}
+	vol, ok := volume(s.vols.Volumes(), v.Dir)
+	if !ok {
+		return v, errors.New("Couldn't find the VM's folder. The storage pool may not be mounted.")
+	}
+	dir := filepath.Join(vmsIn(vol.Path), "ISO")
+	if v.Image == drivers {
+		var err error
+		v.Drivers, err = download(ctx, virtioWin, dir, step)
+		return v, err
+	}
 	i := slices.IndexFunc(Images, func(x Image) bool { return x.ID == v.Image })
 	r, err := Images[i].find(ctx)
 	if err == nil {
-		vol, ok := volume(s.vols.Volumes(), v.Dir)
-		if !ok {
-			return v, errors.New("Couldn't find the VM's folder. The storage pool may not be mounted.")
-		}
-		v.ISO, err = download(ctx, r, filepath.Join(vol.Path, folder, "ISO"), step)
+		v.ISO, err = download(ctx, r, dir, step)
 	}
 	return v, err
 }
