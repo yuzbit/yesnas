@@ -170,8 +170,8 @@ func (m *Manager) installOn(ctx context.Context, tree []block, disk, name string
 		}
 		d = tree[slices.IndexFunc(tree, func(b block) bool { return b.Kname == disk })]
 	}
-	if !room && !d.Installable(tree) && d.StoppedArray() != "" {
-		// left over from an array whose other drives are missing: stop what is left of it so the drive can be erased
+	if !room && !d.Installable(tree) && d.IdleArray(tree) != "" {
+		// left over from an array nothing uses, often one whose other drives are missing: stop it so the drive can be erased
 		if tree, err = dropArray(ctx, d); err != nil {
 			return err
 		}
@@ -319,9 +319,9 @@ func Installed(d block) (efi, sys string, ok bool) {
 }
 
 // unmountPools unmounts the storage pools on a drive, but not the one the system is saved on; it returns the drives read again.
-// dropArray stops the arrays on a drive that aren't running and wipes the drive's array membership, then reads the drives again.
+// dropArray stops the arrays on a drive (nothing uses them) and wipes the drive's array membership, then reads the drives again.
 func dropArray(ctx context.Context, d block) ([]block, error) {
-	for _, md := range d.StoppedArrays() {
+	for _, md := range d.IdleArrays() {
 		if err := run(ctx, "mdadm", "--stop", "/dev/"+md); err != nil {
 			return nil, err
 		}

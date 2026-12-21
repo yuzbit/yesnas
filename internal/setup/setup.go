@@ -107,12 +107,12 @@ func (s *Service) Active() bool {
 
 type disk struct {
 	storage.Disk
-	Install bool   `json:"install"`       // the system can be installed here
-	YesNAS  bool   `json:"yesnas"`        // has YesNAS installed: its system can be updated, keeping its files and settings
-	Room    bool   `json:"room"`          // holds the pool the system is saved on, which can give up space for the system
-	Why     string `json:"why,omitempty"` // holds that pool, but it can't give up space: the reason
-	Used    bool   `json:"used"`          // has content; must be cleared before it can be used to create a storage pool
-	Array   string `json:"array,omitempty"` // belongs to this array, which isn't running because its other drives are missing; it can be erased
+	Install bool   `json:"install"`         // the system can be installed here
+	YesNAS  bool   `json:"yesnas"`          // has YesNAS installed: its system can be updated, keeping its files and settings
+	Room    bool   `json:"room"`            // holds the pool the system is saved on, which can give up space for the system
+	Why     string `json:"why,omitempty"`   // holds that pool, but it can't give up space: the reason
+	Used    bool   `json:"used"`            // has content; must be cleared before it can be used to create a storage pool
+	Array   string `json:"array,omitempty"` // belongs to this array, which nothing uses (often its other drives are missing); it can be erased
 }
 
 // info is the drives and storage pools that can be chosen.
@@ -147,7 +147,7 @@ func (s *Service) info(w http.ResponseWriter, r *http.Request) {
 		_, _, yesnas := pools.Installed(tree[at])
 		x := disk{Disk: d, Install: tree[at].Installable(tree), YesNAS: yesnas, Used: !d.Empty && (d.Old != nil || tree[at].Unused(tree))}
 		if !x.Install {
-			x.Array = tree[at].StoppedArray()
+			x.Array = tree[at].IdleArray(tree)
 			x.Room, x.Why = pools.MakeRoom(tree, tree[at])
 			if x.Why != "" {
 				x.Why = i18n.T(i18n.Lang(r), x.Why)

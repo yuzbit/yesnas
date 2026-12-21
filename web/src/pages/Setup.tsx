@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { navigate } from '../lib/router'
 import { account, submit } from '../api/auth'
 import {
@@ -356,9 +356,6 @@ function PlacePage({ info, onBack, onNext }: { info: SetupInfo; onBack: () => vo
 type SetupDisk = SetupInfo['disks'][number]
 const diskName = (d: SetupDisk) => [d.bay, modelOf(d)].filter(Boolean).join(' · ')
 
-/** Serial number and temperature, leaving out what can't be read */
-const diskInfo = (d: SetupDisk) => [d.serial && `SN ${d.serial}`, d.temp > 0 && `${d.temp} °C`].filter(Boolean).join(' · ')
-const eraseNote = (d: SetupDisk) => (d.empty ? '' : d.old?.what ? t`${d.old.what}, will be erased` : t`Existing data will be erased`)
 
 /** When the system goes on an internal drive, the name of the storage pool on it */
 /** The label of the pool made when installing: kept in English on the drive, and shown in the viewer's language */
@@ -366,7 +363,7 @@ const SYSTEM = 'System drive'
 
 /** Internal system drive: pick a drive. One with YesNAS installed can just have its system updated, keeping everything on it */
 function DiskPage({ info, onBack, onNext }: { info: SetupInfo; onBack: () => void; onNext: (c: Choice) => void }) {
-  // a drive left from an array whose other drives are missing is shown greyed, and can be used only by formatting it
+  // a drive left in an array nothing uses can be chosen too, but only formatted
   const list = info.disks.filter((d) => d.install || d.yesnas || d.array).sort(byBay)
   const ready = list.filter((d) => !d.array)
   const [picked, setPicked] = useState(() => (ready.find((d) => d.yesnas) ?? ready.find((d) => d.empty) ?? (ready.length === 1 ? ready[0] : undefined))?.id)
@@ -398,54 +395,36 @@ function DiskPage({ info, onBack, onNext }: { info: SetupInfo; onBack: () => voi
   return (
     <Panel
       title={t`Choose a drive to install YesNAS`}
-      desc={t`YesNAS uses only a few GB. The remaining space is available for your data.`}
-      foot={<Foot onBack={onBack} onNext={() => void next()} next={keep ? t`Update system` : t`Continue`} off={!picked || busy || (!!d?.array && !format)} busy={busy} />}
+      desc={t`The system takes about 4 GB. The rest of the drive becomes a storage pool for your data.`}
+      foot={<Foot onBack={onBack} onNext={() => void next()} next={keep ? t`Update system` : t`Continue`} off={!picked || busy || (!!d && !d.empty && !d.yesnas && !format)} busy={busy} />}
     >
-      <div role="radiogroup" aria-label={t`Drives`} className="space-y-4">
-        {list.map((x) => (
-          <Row
-            key={x.id}
-            on={x.id === picked}
-            onClick={() => (setPicked(x.id), setFormat(false))}
-            slot={x}
-            name={modelOf(x)}
-            tag={x.yesnas ? 'YesNAS' : undefined}
-            sub={diskInfo(x)}
-            meta={size(x.size)}
-            dim={!!x.array}
-            open={x.id === picked || !!x.array}
-          >
-            {x.array && (
-              <div className="-mt-1 border-t border-edge/60 px-4 pt-4 pb-5 text-[13px] leading-5 sm:px-6">
-                <p className="mb-3 text-sub">{t`This drive belongs to the array ${x.array}.`}</p>
-                {/* ticking it also chooses the drive */}
-                <Checkbox checked={x.id === picked && format} onChange={(v) => (setPicked(x.id), setFormat(v))}>
+      <div role="radiogroup" aria-label={t`Drives`} className="overflow-hidden rounded-2xl ring-1 ring-edge ring-inset">
+        {list.map((x, i) => (
+          <DriveRow key={x.id} d={x} first={i === 0} on={x.id === picked} onClick={() => x.id !== picked && (setPicked(x.id), setFormat(false))}>
+            {x.yesnas ? (
+              <>
+                <p className={format ? 'text-orange-300' : 'text-sub'}>
+                  {format
+                    ? [t`Existing data will be erased`, !x.install && t`Its storage pool is in use. It is unmounted before formatting.`].filter(Boolean).join(' ')
+                    : t`A system was found on this drive. It is updated to the USB stick's version, keeping files, accounts and settings.`}
+                </p>
+                <Checkbox checked={format} onChange={setFormat}>
                   {t`Format this drive`}
                 </Checkbox>
-                <p className={cn('mt-1.5', x.id === picked && format ? 'text-orange-300' : 'text-sub')}>
-                  {x.id === picked && format ? t`What is left of the array on this drive will be erased` : t`Format it to install YesNAS here`}
-                </p>
-              </div>
-            )}
-            {x.yesnas && (
-              <div className="-mt-1 border-t border-edge/60 px-4 pt-4 pb-5 text-[13px] leading-5 sm:px-6">
-                <Checkbox checked={x.id === picked && format} onChange={setFormat}>
+              </>
+            ) : x.empty ? (
+              <p className="text-sub">{t`The drive is empty and ready to use.`}</p>
+            ) : (
+              // anything on the drive is erased only once this is ticked, the same for every drive
+              <>
+                <Checkbox checked={format} onChange={setFormat}>
                   {t`Format this drive`}
                 </Checkbox>
-                {/* one line swapped in a fixed space, so nothing moves */}
-                <p className={cn('mt-1.5 min-h-10', format ? 'text-orange-300' : 'text-sub')}>
-                  {format ? (
-                    <>
-                      <span className="block">{eraseNote(x) || t`Existing data will be erased`}</span>
-                      {!x.install && <span className="block">{t`Its storage pool is in use. It is unmounted before formatting.`}</span>}
-                    </>
-                  ) : (
-                    t`A system was found on this drive. It is updated to the USB stick's version, keeping files, accounts and settings.`
-                  )}
-                </p>
-              </div>
+                {format && <p className="text-orange-300">{t`Existing data will be erased`}</p>}
+              </>
             )}
-          </Row>
+            {!keep && <Split d={x} />}
+          </DriveRow>
         ))}
       </div>
       {err && <p className="mt-4 text-center text-[13px] text-red-300">{err}</p>}
@@ -462,83 +441,66 @@ const confirmErase = (list: SetupDisk[]) =>
     danger: true,
   })
 
-/** A choice card. children open below it when open is set (by default when chosen), sliding instead of jumping */
-function Row({
-  on,
-  onClick,
-  slot,
-  name,
-  tag,
-  sub,
-  meta,
-  warn,
-  dim,
-  open = on,
-  children,
-}: {
-  on: boolean
-  onClick: () => void
-  /** where the drive sits in this computer */
-  slot?: SetupDisk
-  name: string
-  tag?: string
-  sub?: ReactNode
-  meta?: string
-  warn?: string
-  /** can't be used as it is: greyed until chosen */
-  dim?: boolean
-  open?: boolean
-  children?: ReactNode
-}) {
+/** How an erased drive is split: about 4 GB for the system (see partition in the pools package), the rest for data */
+const SYSTEM_SIZE = 4.4e9
+function Split({ d }: { d: SetupDisk }) {
   return (
-    <div className={cn('rounded-2xl ring-inset transition-[box-shadow,background-color] duration-200', on ? 'bg-accent/[0.04] ring-2 ring-accent' : 'ring-1 ring-edge hover:ring-dash')}>
-      {slot?.bay ? (
-        <button
-          type="button"
-          role="radio"
-          aria-checked={on}
-          onClick={onClick}
-          className={cn('flex w-full items-center gap-3 rounded-2xl px-4 py-4 text-left transition-opacity sm:gap-4 sm:px-6 sm:py-5', dim && !on && 'opacity-45')}
-        >
-          <span
-            className={cn('grid size-11 shrink-0 place-items-center rounded-xl ring-1 ring-inset transition-colors', on ? 'bg-accent/10 text-accent ring-accent/30' : 'bg-field text-sub ring-edge')}
-          >
-            <DriveShape kind={slot.kind} className="size-[22px]" />
+    <p className="text-sub tabular-nums">
+      {t`System about 4 GB`}
+      <span className="mx-2 text-dash">·</span>
+      {t`Data ${size(Math.max(0, d.size - SYSTEM_SIZE))}`}
+    </p>
+  )
+}
+
+/** What is on a drive now, as a small label next to its name */
+function DriveTag({ d }: { d: SetupDisk }) {
+  const [text, tone] = d.yesnas
+    ? ['YesNAS', 'bg-accent/15 text-accent']
+    : d.array
+      ? [t`Old array`, 'bg-orange-400/15 text-orange-300']
+      : d.empty
+        ? [t`Empty@drive`, 'bg-emerald-400/15 text-emerald-300']
+        : [t`Has data`, 'bg-track text-sub']
+  return <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] leading-4 font-medium', tone)}>{text}</span>
+}
+
+/** One drive in the list: a radio row; its options open below it when chosen, sliding instead of jumping */
+function DriveRow({ d, on, first, onClick, children }: { d: SetupDisk; on: boolean; first: boolean; onClick: () => void; children: ReactNode }) {
+  const [num, unit] = size(d.size).split(' ')
+  return (
+    <div className={cn('relative transition-colors duration-200', !first && 'border-t border-edge', on ? 'bg-accent/[0.06]' : 'hover:bg-white/[0.02]')}>
+      {on && <span className="absolute inset-y-0 left-0 w-[3px] bg-accent" />}
+      <button type="button" role="radio" aria-checked={on} onClick={onClick} className="flex w-full items-center gap-3 px-4 py-3.5 text-left sm:gap-4 sm:px-6 sm:py-4">
+        <span className={cn('hidden size-[18px] shrink-0 rounded-full border transition-all sm:flex', on ? 'border-[5px] border-accent' : 'border-dash')} />
+        <span className={cn('grid size-9 shrink-0 place-items-center self-start rounded-xl transition-colors sm:size-10 sm:self-center', on ? 'bg-accent/12 text-accent' : 'bg-field text-sub')}>
+          <DriveShape kind={d.kind} className="size-5" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="min-w-0 text-[15px] leading-5 font-medium break-words sm:truncate">{modelOf(d)}</span>
+            <DriveTag d={d} />
           </span>
-          <span className="min-w-0 flex-1">
-            <span className={cn('block text-[11px] font-medium tracking-[0.12em] uppercase transition-colors', on ? 'text-accent' : 'text-sub')}>{slot.bay}</span>
-            <span className="mt-1.5 flex items-center gap-2 text-[17px] font-medium tracking-tight">
-              <span className="truncate">{name}</span>
-              {tag && <span className="shrink-0 rounded-full bg-accent/15 px-2 py-px text-[11px] font-medium tracking-normal text-accent">{tag}</span>}
-            </span>
-            {sub && <span className="mt-1 block truncate text-[12px] text-sub tabular-nums">{sub}</span>}
+          <span className="mt-1 block text-[12px] leading-4 text-sub tabular-nums sm:truncate">
+            {/* each part stays whole when the line wraps on a phone */}
+            {[d.bay, d.serial && `SN ${d.serial}`, d.temp > 0 && `${d.temp} °C`].filter(Boolean).map((x, i) => (
+              <Fragment key={i}>
+                {i > 0 && ' · '}
+                <span className="whitespace-nowrap">{x}</span>
+              </Fragment>
+            ))}
           </span>
-          {meta && (
-            <span className="shrink-0 text-right whitespace-nowrap tabular-nums">
-              <span className="text-[20px] leading-none font-light tracking-tight">{meta.split(' ')[0]}</span>
-              <span className="ml-1 text-[13px] text-sub">{meta.split(' ')[1]}</span>
-            </span>
-          )}
-        </button>
-      ) : (
-        <button type="button" role="radio" aria-checked={on} onClick={onClick} className="flex w-full items-center gap-2.5 rounded-2xl px-4 py-4 text-left sm:px-6 sm:py-5">
-          <span className={cn('flex size-4 shrink-0 rounded-full border transition-all', on ? 'border-[5px] border-accent' : 'border-dash')} />
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-2 text-[16px] font-medium">
-              <span className="truncate">{name}</span>
-              {tag && <span className="shrink-0 rounded-full bg-accent/15 px-2 py-px text-[11px] font-medium text-accent">{tag}</span>}
-            </span>
-            {sub && <span className="mt-1 block text-[13px] text-sub">{sub}</span>}
-            {warn && <span className="mt-1 block text-[13px] text-orange-300">{warn}</span>}
-          </span>
-          <span className="shrink-0 font-mono text-[13px] text-sub">{meta}</span>
-        </button>
-      )}
-      {children && (
-        <div className={cn('grid transition-[grid-template-rows,opacity] duration-300 ease-out', open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')} inert={!open}>
-          <div className="overflow-hidden">{children}</div>
+        </span>
+        <span className="shrink-0 self-start text-right whitespace-nowrap tabular-nums sm:w-20 sm:self-center">
+          <span className="text-[18px] font-light tracking-tight">{num}</span>
+          <span className="ml-1 text-[12px] text-sub">{unit}</span>
+        </span>
+      </button>
+      <div className={cn('grid transition-[grid-template-rows,opacity] duration-300 ease-out', on ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')} inert={!on}>
+        <div className="overflow-hidden">
+          <div className="space-y-3 pr-4 pb-4 pl-16 text-[13px] leading-5 sm:pr-6 sm:pb-5 sm:pl-[114px]">{children}</div>
         </div>
-      )}
+      </div>
     </div>
   )
 }

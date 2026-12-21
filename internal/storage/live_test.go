@@ -63,26 +63,36 @@ func TestOtherBootDisk(t *testing.T) {
 	}
 }
 
-func TestStoppedArray(t *testing.T) {
+func TestIdleArray(t *testing.T) {
 	member := func(md Block) Block {
 		return Block{Kname: "nvme0n1", Type: "disk", Size: 4e12, Fstype: "linux_raid_member", Label: "yesnas:yesnas-9fb17540", Children: []Block{md}}
 	}
+	// a drive left from another system: a small partition and an array Linux assembled at boot, running with one drive
+	old := Block{Kname: "nvme3n1", Type: "disk", Size: 4e12, Children: []Block{
+		{Kname: "nvme3n1p1", Type: "part", Size: 16e9},
+		{Kname: "nvme3n1p2", Type: "part", Size: 4e12, Fstype: "linux_raid_member", Label: "old:126", Children: []Block{
+			{Kname: "md126", Type: "raid1", Size: 4e12, Fstype: "ext4", UUID: "E"}}},
+	}}
+	shared := member(Block{Kname: "md125", Type: "raid1", Size: 4e12, Fstype: "btrfs", UUID: "B"})
+	elsewhere := Block{Kname: "sda", Type: "disk", Fstype: "btrfs", UUID: "B", Mountpoints: []string{"/mnt/pool1"}}
 	for _, c := range []struct {
 		d    Block
 		want string
 	}{
-		{member(Block{Type: "raid1"}), "yesnas-9fb17540"},                               // its other drives are missing
-		{member(Block{Type: "raid1", Size: 4e12, Fstype: "btrfs"}), ""},                 // running
-		{member(Block{Type: "raid1", Mountpoints: []string{"/mnt/pool1"}}), ""},         // mounted
+		{member(Block{Type: "raid1"}), "yesnas-9fb17540"},                              // its other drives are missing
+		{member(Block{Type: "raid1", Size: 4e12, Fstype: "btrfs"}), "yesnas-9fb17540"}, // running, nothing mounted
+		{old, "126"}, // running, from another system
+		{member(Block{Type: "raid1", Mountpoints: []string{"/mnt/pool1"}}), ""}, // mounted
+		{member(Block{Type: "raid1", Children: []Block{{Type: "lvm"}}}), ""},    // holds LVM
+		{shared, ""}, // its Btrfs is mounted from another drive
 		{Block{Type: "disk", Size: 4e12, Fstype: "btrfs"}, ""},                          // not in an array
 		{Block{Type: "disk", Size: 4e12, Tran: "usb", Fstype: "linux_raid_member"}, ""}, // a USB drive
 	} {
-		if got := c.d.StoppedArray(); got != c.want {
+		if got := c.d.IdleArray([]Block{c.d, elsewhere}); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.d, got, c.want)
 		}
 	}
-	// md127 here has no kernel state saying it is inactive
-	if got := member(Block{Kname: "md127", Type: "raid1"}).StoppedArray(); got != "" {
-		t.Errorf("counted as stopped without the kernel saying so: %q", got)
+	if got := old.IdleArrays(); !slices.Equal(got, []string{"md126"}) {
+		t.Errorf("arrays to stop: %v", got)
 	}
 }

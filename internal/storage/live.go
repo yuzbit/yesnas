@@ -76,9 +76,10 @@ func (d Block) Unused(tree []Block) bool {
 	return free(d)
 }
 
-// StoppedArray is the name of the array this drive belongs to when that array isn't running, usually because its other drives
-// are missing. Nothing on the drive is in use then, so it can be erased once the array is stopped completely; see StopArrays.
-func (d Block) StoppedArray() string {
+// IdleArray is the name of the array this drive belongs to when nothing uses that array: either it isn't running, usually
+// because its other drives are missing, or it runs (Linux assembles the arrays it finds at boot, even with drives missing)
+// but nothing on it is mounted or in use. The drive can then be erased once the array is stopped; see IdleArrays.
+func (d Block) IdleArray(tree []Block) string {
 	if d.Type != "disk" || d.Ro || d.Tran == "usb" || d.Size < minSystem {
 		return ""
 	}
@@ -95,10 +96,10 @@ func (d Block) StoppedArray() string {
 				name = cmp.Or(name, b.Label, "md")
 			}
 		case strings.HasPrefix(b.Type, "raid") || b.Type == "md":
-			if !stopped(b) {
-				return false
+			if b.UUID != "" && b.Fstype == "btrfs" && busyFS(tree, b.UUID) {
+				return false // Btrfs across several drives, mounted from another one
 			}
-		default:
+		default: // LVM, encryption: in use
 			return false
 		}
 		return !slices.ContainsFunc(b.Children, func(c Block) bool { return !free(c) })
@@ -109,12 +110,13 @@ func (d Block) StoppedArray() string {
 	return name
 }
 
-// StoppedArrays lists the arrays on the drive that aren't running, to stop with mdadm --stop before erasing it.
-func (d Block) StoppedArrays() []string {
+// IdleArrays lists the arrays on the drive, to stop with mdadm --stop before erasing it; call it only once IdleArray says
+// nothing uses them.
+func (d Block) IdleArrays() []string {
 	var out []string
 	var walk func(b Block)
 	walk = func(b Block) {
-		if (strings.HasPrefix(b.Type, "raid") || b.Type == "md") && stopped(b) && !slices.Contains(out, b.Kname) {
+		if (strings.HasPrefix(b.Type, "raid") || b.Type == "md") && b.Kname != "" && !slices.Contains(out, b.Kname) {
 			out = append(out, b.Kname)
 		}
 		for _, c := range b.Children {
@@ -123,18 +125,6 @@ func (d Block) StoppedArrays() []string {
 	}
 	walk(d)
 	return out
-}
-
-// stopped: an array that isn't running has no size and no file system, and the kernel says it is inactive
-func stopped(b Block) bool {
-	if b.Size != 0 || b.Fstype != "" {
-		return false
-	}
-	if b.Kname == "" { // in tests
-		return true
-	}
-	state, err := os.ReadFile("/sys/block/" + b.Kname + "/md/array_state")
-	return err == nil && strings.TrimSpace(string(state)) == "inactive"
 }
 
 func busyFS(tree []Block, uuid string) bool {
