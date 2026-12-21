@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -68,7 +67,7 @@ func Hello(ctx context.Context, version, lang string) {
 		return
 	}
 	a := About{Event: "start", Device: Device(), Version: version, Build: BuildOf(version), Platform: Desktop,
-		Channel: "stable", Lang: lang, Timezone: timezone(), OS: macOS()}
+		Channel: "stable", Lang: lang, Timezone: timezone(), OS: osVersion()}
 	for try := 0; try < 5; try++ {
 		if _, err := say(ctx, a); err == nil {
 			return
@@ -103,22 +102,4 @@ func say(ctx context.Context, a About) (time.Duration, error) {
 	}
 	_ = json.NewDecoder(res.Body).Decode(&r)
 	return time.Duration(r.Every) * time.Second, nil
-}
-
-// macOS is the system version, like "macOS 15.2".
-func macOS() string {
-	out, err := exec.Command("sw_vers", "-productVersion").Output()
-	if err != nil {
-		return ""
-	}
-	return "macOS " + strings.TrimSpace(string(out))
-}
-
-// timezone is the IANA name, like "America/New_York", from the /etc/localtime link.
-func timezone() string {
-	l, err := os.Readlink("/etc/localtime")
-	if i := strings.Index(l, "zoneinfo/"); err == nil && i >= 0 {
-		return l[i+len("zoneinfo/"):]
-	}
-	return ""
 }

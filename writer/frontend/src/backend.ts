@@ -46,7 +46,7 @@ const real: Backend = {
   // not listed by the Go side yet: the network name is typed in
   wifiNetworks: async (quick) => ((await Go.WifiNetworks(quick)) ?? []) as WifiNet[],
   checkAddress: async (a, r) => ((await Go.CheckAddress(a, r)) ?? null) as AddrCheck | null,
-  openLocationSettings: () => BrowserOpenURL('x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices'),
+  openLocationSettings: () => Go.OpenLocationSettings(),
   olderReleases: async () => ((await Go.Releases()) ?? []) as Latest[],
   clearSource: () => Go.ClearSource(),
   drives: () => Go.Drives().then((d) => (d ?? []) as Drive[]),

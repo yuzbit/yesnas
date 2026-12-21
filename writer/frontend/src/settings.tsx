@@ -2,7 +2,7 @@
 // (see image/build-src/README.md). Every field is optional; an empty form leaves config.ini as the image has it.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { backend, type WifiNet } from './backend'
-import { fill, t } from './i18n'
+import { codeOf, fill, t } from './i18n'
 import { ipProblem, network, splitCidr } from './ipv4'
 
 export interface Preset {
@@ -248,7 +248,7 @@ function SsidBox({ value, active, onChange }: { value: string; active: boolean; 
     setWhy('')
     setBusy(true)
     backend.wifiNetworks(true).then((l) => { if (l.length) setNets((n) => n ?? l) }, () => {})
-    backend.wifiNetworks(false).then(setNets, (e) => { setWhy(String(e)); setNets((n) => n ?? []) })
+    backend.wifiNetworks(false).then(setNets, (e) => { setWhy(codeOf(e)); setNets((n) => n ?? []) })
       .finally(() => setBusy(false))
   }
   useEffect(() => { if (active && nets === null) scan() }, [active]) // eslint-disable-line react-hooks/exhaustive-deps

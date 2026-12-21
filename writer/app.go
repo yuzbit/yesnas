@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -420,7 +421,8 @@ func (a *App) Write(id string, net *settings.Settings) (*Written, error) {
 	}
 	defer end()
 	start := time.Now()
-	ejected, err := a.write(ctx, src, *drv, net)
+	j := &job{Path: src.path, SHA256: src.sha256, Size: src.Size, Drive: *drv, Net: net}
+	ejected, err := a.runJob(ctx, j, a.phases())
 	if err != nil {
 		if !errors.Is(err, flash.ErrAuth) && !errors.Is(err, disk.ErrChanged) && !errors.Is(err, errSettings) && !disk.Exists(context.Background(), *drv) {
 			err = disk.ErrGone
@@ -430,18 +432,53 @@ func (a *App) Write(id string, net *settings.Settings) (*Written, error) {
 	return &Written{Seconds: time.Since(start).Seconds(), Ejected: ejected}, nil
 }
 
-// write does the work of Write and reports whether the drive could be ejected.
-func (a *App) write(ctx context.Context, src *Source, d disk.Drive, net *settings.Settings) (bool, error) {
+// phases turns a job's progress into "progress" events, each phase with its own rate.
+func (a *App) phases() report {
+	byPhase := map[string]func(done, total int64){}
+	return func(phase string, done, total int64) {
+		r, ok := byPhase[phase]
+		if !ok {
+			r = a.reporter(phase)
+			byPhase[phase] = r
+		}
+		r(done, total)
+	}
+}
+
+// report is how a job tells how far it has got: phase is write, verify, settings or eject.
+type report func(phase string, done, total int64)
+
+func (rep report) phase(phase string) flash.Progress {
+	return func(done, total int64) { rep(phase, done, total) }
+}
+
+// job is one write with everything needed to do it, so that it can run in this process or, on Windows, in the
+// elevated helper the app starts for it (see elevate_windows.go).
+type job struct {
+	Path   string             `json:"path"`
+	SHA256 string             `json:"sha256"`
+	Size   int64              `json:"size"`
+	Drive  disk.Drive         `json:"drive"`
+	Net    *settings.Settings `json:"net,omitempty"` // what to put in config.ini; nil leaves it as released
+}
+
+// run erases the drive, writes the image, reads it back to verify it, saves the network settings and ejects the
+// drive. It reports whether the drive could be ejected.
+func (j *job) run(ctx context.Context, rep report) (bool, error) {
+	d := j.Drive
+	if j.Net != nil && j.Net.Check() != nil {
+		return false, fmt.Errorf("%w: %v", errSettings, j.Net.Check())
+	}
 	// the drive must still be the one the user picked, and still not hold the system or the image
-	if err := disk.Recheck(ctx, d, src.path); err != nil {
+	if err := disk.Recheck(ctx, d, j.Path); err != nil {
 		return false, err
 	}
-	in, err := os.Open(src.path)
+	in, err := os.Open(j.Path)
 	if err != nil {
 		return false, err
 	}
 	defer in.Close()
-	if fi, err := in.Stat(); err != nil || fi.Size() != src.Size {
+	if fi, err := in.Stat(); err != nil || fi.Size() != j.Size {
 		return false, flash.ErrSourceChanged
 	}
 	if err := disk.Unmount(ctx, d); err != nil {
@@ -454,33 +491,36 @@ func (a *App) write(ctx context.Context, src *Source, d disk.Drive, net *setting
 		return false, err
 	}
 	defer out.Close()
-	// volumes may have been mounted again while the password prompt was open
-	if err := disk.Unmount(ctx, d); err != nil {
+	// on a Mac, volumes may have been mounted again while the password prompt was open; on Windows, Open itself
+	// keeps every volume locked and dismounted until the drive is closed
+	if goruntime.GOOS != "windows" {
+		if err := disk.Unmount(ctx, d); err != nil {
+			return false, err
+		}
+	}
+	if _, err := flash.Write(ctx, in, out, j.Size, j.SHA256, rep.phase("write")); err != nil {
 		return false, err
 	}
-	if _, err := flash.Write(ctx, in, out, src.Size, src.sha256, a.reporter("write")); err != nil {
-		return false, err
-	}
-	if err := flash.Verify(ctx, out, src.Size, src.sha256, a.reporter("verify")); err != nil {
+	if err := flash.Verify(ctx, out, j.Size, j.SHA256, rep.phase("verify")); err != nil {
 		return false, err
 	}
 	out.Close()
-	if net != nil {
-		runtime.EventsEmit(a.ctx, "progress", Progress{Phase: "settings", Done: 0, Total: 1})
-		if err := saveSettings(ctx, d, *net); err != nil {
+	if j.Net != nil {
+		rep("settings", 0, 1)
+		if err := saveSettings(ctx, d, *j.Net); err != nil {
 			return false, fmt.Errorf("%w: %v", errSettings, err)
 		}
 	}
-	runtime.EventsEmit(a.ctx, "progress", Progress{Phase: "eject", Done: 0, Total: 1})
+	rep("eject", 0, 1)
 	if err := disk.Eject(ctx, d); err != nil {
-		log.Printf("eject: %v", err) // written and verified; the user can still eject it in Finder
+		log.Printf("eject: %v", err) // written and verified; the user can still eject it themselves
 		return false, nil
 	}
 	return true, nil
 }
 
 // saveSettings puts the network settings into config.ini on the drive's YesNAS volume, which the user can write
-// once macOS has mounted it, and makes sure the change is on the drive before it is ejected.
+// once the system has mounted it, and makes sure the change is on the drive before it is ejected.
 func saveSettings(ctx context.Context, d disk.Drive, net settings.Settings) error {
 	dir, err := disk.Mount(ctx, d, settings.Label)
 	if err != nil {

@@ -71,7 +71,7 @@ const zh: Dict = {
     static: '固定',
     eg: '例如 {v}',
     saving: '正在保存网络设置',
-    autoNote: '由路由器自动给 NAS 分配地址，一般选这个就行。要自己指定地址，请选“固定”。',
+    autoNote: '由路由器自动分配 IP 地址，适合大多数网络环境。',
     ipCidr: 'IP / 前缀',
     gateway: '路由器',
     useWifi: '连接 Wi‑Fi',
@@ -128,6 +128,17 @@ const zh: Dict = {
     cancelled: '已停止写入，U 盘需要重新写入才能使用。',
     settings: 'U 盘已写好，但网络设置没能存进去。请重新写入，或者开机后再设置网络。',
     failed: '出了点问题，请重试。',
+  },
+  win: {
+    passwordNext: '接下来 Windows 会请求允许写入 U 盘。',
+    doneSubEject: 'YesNAS 已写入并校验通过。拔出前请先在文件资源管理器里弹出 U 盘。',
+    ps: {
+      thisMac: '本机',
+      needLocation: 'Windows 只把 Wi‑Fi 名称给允许使用“位置”的应用。',
+      wifiOff: '这台电脑的 Wi‑Fi 没打开或没有无线网卡，请手动输入名称。',
+      isMine: '这台电脑正在用这个地址。请换一个，或再点一次“保存”仍然使用。',
+      notChecked: '这台电脑不在 {v} 网段里，没法检查这个地址。再点一次“保存”仍然使用。',
+    },
   },
 }
 

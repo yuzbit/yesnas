@@ -27,9 +27,6 @@ const App = "yesnas"
 // Self is this app's own ID at the release center, used to look for a newer YesNAS Writer.
 const Self = "yesnas-writer"
 
-// Desktop is the platform name Writer is published under: one universal build for Intel and Apple silicon Macs.
-const Desktop = "macos"
-
 // Image is the platform written to USB drives; ISO is the image for virtual machines, only used to recognize local files.
 const (
 	Image = "usb-amd64"

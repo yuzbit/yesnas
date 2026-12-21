@@ -64,7 +64,7 @@ func TestRAMDisk(t *testing.T) {
 	if err := disk.Unmount(ctx, *d); err != nil {
 		t.Fatal(err)
 	}
-	var out *os.File
+	var out flash.Device
 	if os.Getenv("WRITER_AUTHOPEN") != "" {
 		out, err = flash.Open(ctx, d.Device)
 	} else {

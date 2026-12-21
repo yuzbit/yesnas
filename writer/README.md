@@ -8,7 +8,14 @@ Network settings (Wi-Fi, a fixed wired address, the NAS's name) can be set befor
 into `config.ini` on the drive's `YesNAS-USB` volume, which YesNAS reads when it starts; only the keys that were set
 change. Wi-Fi networks are listed with CoreWLAN, which macOS answers only for apps allowed to use Location.
 
-macOS only for now; Windows and Linux are planned (see `disk_other.go`, `open_other.go`).
+Runs on macOS (one universal build) and Windows 10/11 (x64 and ARM). Linux is planned (see `disk_other.go`).
+
+On Windows the app runs as the user. Writing a drive starts a second copy of itself through UAC (`--yesnas-writer-helper`,
+see `elevate_windows.go`), which writes, verifies, saves the settings and ejects, and reports progress over a named
+pipe only this user can open. The helper lists the drives again and refuses any it wouldn't offer. Wi-Fi names come
+from the WLAN API, which Windows 11 24H2 answers only when desktop apps may use location; the address check uses
+`SendARP`. The exe carries Microsoft's WebView2 bootstrapper (`-webview2 embed`), so a PC without WebView2 is offered
+to install it. Logs: `%LOCALAPPDATA%\YesNAS Writer\app.log` and `helper.log`.
 
 ## How it stays safe
 
@@ -51,6 +58,13 @@ To release, bump the version, then:
 ```sh
 scripts/package-mac.sh       # build, sign with Developer ID, notarize, staple → build/dist/YesNAS-Writer-<version>.dmg
 scripts/release yesnas-writer <version> <build> macos=build/dist/YesNAS-Writer-<version>.dmg   # from the releases repo
+```
+
+For Windows (from the Mac; Wails cross-compiles):
+
+```sh
+scripts/package-windows.sh   # → build/dist/YesNAS-Writer-<version>-windows-amd64.exe and -arm64.exe (unsigned unless WINDOWS_CERT is set)
+scripts/release yesnas-writer <version> <build> windows-amd64=…-amd64.exe windows-arm64=…-arm64.exe   # same release as macos
 ```
 
 `package-mac.sh` needs a Developer ID Application certificate in the keychain and notarytool credentials saved as

@@ -34,6 +34,10 @@ export function Latest() {
   return window['go']['main']['App']['Latest']();
 }
 
+export function OpenLocationSettings() {
+  return window['go']['main']['App']['OpenLocationSettings']();
+}
+
 export function RefreshLatest() {
   return window['go']['main']['App']['RefreshLatest']();
 }

@@ -9,7 +9,7 @@
   "info": {
     "companyName": "YesNAS",
     "productName": "YesNAS Writer",
-    "productVersion": "0.1.5",
+    "productVersion": "0.1.6",
     "copyright": "YesNAS",
     "comments": "Writes the YesNAS system image to a USB drive"
   }

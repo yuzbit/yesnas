@@ -21,6 +21,8 @@ export function Drives():Promise<Array<main.Drive>>;
 
 export function Latest():Promise<main.LatestState>;
 
+export function OpenLocationSettings():Promise<void>;
+
 export function RefreshLatest():Promise<void>;
 
 export function Releases():Promise<Array<main.Latest>>;

@@ -69,7 +69,7 @@ const en = {
     static: 'Fixed',
     eg: 'e.g. {v}',
     saving: 'Saving network settings',
-    autoNote: 'The router gives the NAS an address, the usual setup. Choose Fixed to set one yourself.',
+    autoNote: 'The router assigns the IP address automatically, which suits most networks.',
     ipCidr: 'IP / prefix',
     gateway: 'Router',
     useWifi: 'Use Wi‑Fi',
@@ -127,6 +127,18 @@ const en = {
     settings: 'The drive was written, but the network settings could not be saved on it. Write it again, or set up the network after it starts.',
     failed: 'Something went wrong. Try again.',
   } as Record<string, string>,
+  // what reads differently on Windows; i18n/index.ts puts it over the rest
+  win: {
+    passwordNext: 'Windows will ask for permission to write to the drive next.',
+    doneSubEject: 'YesNAS has been written and verified. Eject the drive in File Explorer before removing it.',
+    ps: {
+      thisMac: 'This PC',
+      needLocation: 'Windows shows network names only to apps allowed to use location.',
+      wifiOff: 'Wi-Fi is off on this PC, or it has none. Type the name.',
+      isMine: 'This PC uses this address. Choose a different one, or Save again to keep it.',
+      notChecked: "This PC isn't on {v}, so the address couldn't be checked. Save again to keep it.",
+    },
+  },
 }
 
 export default en

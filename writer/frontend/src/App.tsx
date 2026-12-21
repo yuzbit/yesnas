@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { BrowserOpenURL } from '../wailsjs/runtime/runtime'
 import { backend, type Drive, type Latest, type LatestState, type Progress, type Source, type Update } from './backend'
-import { errText, fill, locale, t } from './i18n'
+import { codeOf, errText, fill, locale, onWindows, t } from './i18n'
 import * as I from './icons'
 import { isSet, Settings, summary, type Preset } from './settings'
 
@@ -110,7 +110,7 @@ export default function App() {
       const s = await backend.chooseFile(t.chooseTitle)
       if (s) setSrc(s)
     } catch (e) {
-      if (String(e) !== 'cancelled') setSrcErr(String(e))
+      if (codeOf(e) !== 'cancelled') setSrcErr(codeOf(e))
     } finally {
       setBusy(false)
     }
@@ -140,7 +140,7 @@ export default function App() {
       setEjected((await backend.write(drive.id, isSet(preset) ? preset : null)).ejected)
       setScreen('done')
     } catch (e) {
-      setFailure(String(e))
+      setFailure(codeOf(e))
       setScreen('failed')
     }
     setSheet(null)
@@ -156,7 +156,7 @@ export default function App() {
   else if (screen === 'writing') view = <Writing p={p} drive={drive} onStop={() => setSheet('stop')} />
   else if (screen === 'done')
     view = (
-      <Result ok title={t.doneTitle} sub={ejected ? t.doneSub : t.doneSubEject} more={<Next />}>
+      <Result ok title={t.doneTitle} sub={ejected ? t.doneSub : t.doneSubEject} more={<Next name={preset?.hostname} />}>
         <button className="pill" onClick={finish}>{t.done}</button>
       </Result>
     )
@@ -177,7 +177,7 @@ export default function App() {
     )
 
   return (
-    <div className="win">
+    <div className={`win ${onWindows ? 'windows' : ''}`}>
       <div className="tb">
         <div className="name">{I.logo}YesNAS</div>
       </div>
@@ -418,15 +418,16 @@ function Result({ ok, title, sub, more, children }: { ok?: boolean; title: strin
   )
 }
 
-// what to do with the drive, with yesnas.local opening in the browser
-function Next() {
+// what to do with the drive, with the NAS's .local address (the name set for it, or yesnas) opening in the browser
+function Next({ name }: { name?: string }) {
   const [before, after] = t.doneOpen.split('{link}')
+  const host = `${name || 'yesnas'}.local`
   return (
     <div className="next">
       {t.doneNext}
       <br />
       {before}
-      <a href="http://yesnas.local" onClick={(e) => { e.preventDefault(); BrowserOpenURL('http://yesnas.local') }}>yesnas.local</a>
+      <a href={`http://${host}`} onClick={(e) => { e.preventDefault(); BrowserOpenURL(`http://${host}`) }}>{host}</a>
       {after}
     </div>
   )

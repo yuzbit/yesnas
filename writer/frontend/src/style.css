@@ -68,6 +68,9 @@ button:disabled { cursor: default; }
   --wails-draggable: drag;
 }
 .tb .name { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; letter-spacing: 0.02em; }
+/* Windows shows the name and icon in its own title bar */
+.win.windows .tb { height: 12px; }
+.win.windows .tb .name { display: none; }
 .view {
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding: 0 32px 28px; position: relative; animation: in 0.35s var(--ease) both;
