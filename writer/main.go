@@ -22,10 +22,10 @@ func main() {
 	}
 	startLog()
 	app := NewApp()
-	// the page is 540×420 below a hidden Mac title bar; Windows draws its own title bar and frame around it
-	width, height := 540, 420
+	// the page is 620×440 below a hidden Mac title bar; Windows draws its own title bar and frame around it
+	width, height := 620, 440
 	if runtime.GOOS == "windows" {
-		width, height = 556, 430
+		width, height = 636, 450
 	}
 	err := wails.Run(&options.App{
 		Title:            "YesNAS Writer",

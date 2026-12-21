@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -260,6 +261,11 @@ func (r *Release) Path() (string, error) {
 	return filepath.Join(d, fmt.Sprintf("%s-%d", r.Version, r.Build), r.File.Name), nil
 }
 
+// tries is how many times a download is attempted before giving up, waiting retryWait, then twice that, in between.
+const tries = 3
+
+var retryWait = 2 * time.Second
+
 // Download makes sure the image is in the cache and matches its checksum, resuming a partial download.
 // A file already in the cache is checked again rather than trusted.
 func (r *Release) Download(ctx context.Context, check, fetch Progress) (string, error) {
@@ -281,8 +287,21 @@ func (r *Release) Download(ctx context.Context, check, fetch Progress) (string, 
 		return "", err
 	}
 	part := path + ".part"
-	if err := r.fetch(ctx, part, fetch); err != nil {
-		return "", err
+	// a dropped or stalled connection is tried again a few times, carrying on from what already arrived
+	for try := 1; ; try++ {
+		err = r.fetch(ctx, part, fetch)
+		if err == nil {
+			break
+		}
+		if try == tries || !(errors.Is(err, ErrOffline) || errors.Is(err, ErrDownload)) || ctx.Err() != nil {
+			return "", err
+		}
+		log.Printf("download: %v; trying again (%d of %d)", err, try+1, tries)
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(retryWait * time.Duration(try)):
+		}
 	}
 	if err := os.Rename(part, path); err != nil {
 		return "", err

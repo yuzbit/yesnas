@@ -74,6 +74,7 @@ function simulated(): Backend {
     })
   let onLatest: ((s: LatestState) => void) | null = null
   let tries = 0
+  let dropped = 0
   const answer = () => onLatest?.(location.search.includes('offline') && tries++ < 1
     ? { latest: null, loading: false, error: 'offline' }
     : { latest: { version: '0.8.1', build: 8001, name: 'yesnas-ubuntu-amd64-usb.img', size, publishedAt: '2026-12-20T09:00:00Z' }, loading: false, error: '' })
@@ -83,6 +84,8 @@ function simulated(): Backend {
     refreshLatest: async () => { setTimeout(answer, 1500) },
     download: async (version) => {
       await run('download', size, 120e6)
+      // ?dropped: the download fails the first time (after the app's own tries), as if the server can't be reached
+      if (location.search.includes('dropped') && dropped++ < 1) throw new Error('offline')
       return { name: 'yesnas-ubuntu-amd64-usb.img', size, official: true, version: version || '0.8.1', download: true }
     },
     olderReleases: async () => [

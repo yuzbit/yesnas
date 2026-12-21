@@ -163,7 +163,15 @@ export default function App() {
   else if (screen === 'failed')
     view = (
       <Result title={t.failTitle} sub={errText(failure)}>
-        <button className="pill" onClick={finish}>{t.back}</button>
+        {/* the download failed (already tried three times) before anything was written: writing again needs no new confirmation */}
+        {NET.includes(failure) && drive ? (
+          <>
+            <button className="pill line" onClick={finish}>{t.back}</button>
+            <button className="pill" onClick={() => void write()}>{t.retry}</button>
+          </>
+        ) : (
+          <button className="pill" onClick={finish}>{t.back}</button>
+        )}
       </Result>
     )
   else
@@ -405,6 +413,9 @@ function Writing({ p, drive, onStop }: { p: Progress | null; drive: Drive | null
     </>
   )
 }
+
+/** Failures while downloading the image, which happen before the drive is touched */
+const NET = ['offline', 'download', 'checksum']
 
 function Result({ ok, title, sub, more, children }: { ok?: boolean; title: string; sub: string; more?: ReactNode; children: ReactNode }) {
   return (

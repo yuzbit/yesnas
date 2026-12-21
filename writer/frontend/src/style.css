@@ -92,7 +92,7 @@ button:disabled { cursor: default; }
 .huge { font-size: 88px; font-weight: 200; letter-spacing: -0.05em; line-height: 1; font-variant-numeric: tabular-nums; }
 .huge small { font-size: 34px; color: var(--sub); margin-left: 4px; letter-spacing: 0; }
 .huge.fresh { animation: in 0.35s var(--ease) both; }
-.track { width: 380px; max-width: 80%; height: 2px; background: var(--line); border-radius: 2px; margin: 24px 0 16px; overflow: hidden; }
+.track { width: 440px; max-width: 80%; height: 2px; background: var(--line); border-radius: 2px; margin: 24px 0 16px; overflow: hidden; }
 .track i { display: block; height: 100%; background: var(--ink); transition: width 0.25s linear; }
 .track.wait i { width: 30% !important; animation: slide 1.2s ease-in-out infinite; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
@@ -270,7 +270,7 @@ fieldset.off { opacity: 0.4; }
 .auto { font-size: 13px; color: var(--sub); padding: 4px 0 10px 124px; line-height: 1.5; }
 
 /* home: image, drive and network as a short list, then one Write button that does everything */
-.home { width: 100%; max-width: 380px; display: flex; flex-direction: column; align-items: stretch; }
+.home { width: 100%; max-width: 440px; display: flex; flex-direction: column; align-items: stretch; }
 .hl {
   display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 8px 2px; text-align: left;
   border-bottom: 1px solid var(--line); transition: opacity 0.15s;
