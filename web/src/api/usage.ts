@@ -3,44 +3,60 @@ import { request } from '../lib/http'
 import { usePoll } from '../lib/hooks'
 import { t } from '../lib/i18n'
 
-/** Space used by each file type on each local storage: mount point → type → bytes */
-type Usage = { used: Record<string, Record<string, number>> | null; busy: boolean }
-const usage = createStore<Usage>({ used: null, busy: false })
-const load = () => request<Usage>('/api/v1/files/usage').then(usage.set, () => {})
+/** How many files of a kind there are and how much they take */
+type Amount = { files: number; bytes: number }
+/** Each local storage: mount point → kind → amount */
+type Kinds = Record<string, Record<string, Amount>>
+export const kinds = createStore<Kinds | null>(null)
+export const loadKinds = () => request<Kinds>('/api/v1/search/kinds').then(kinds.set, () => {})
 
-/** Check every 3 seconds while still calculating */
-export function useUsage() {
-  const u = useStore(usage)
-  usePoll(load, u.busy ? 3000 : 120_000)
-  return u.used
+export function useKinds() {
+  usePoll(loadKinds, 120_000)
+  return useStore(kinds)
 }
 
 const KINDS = [
-  { id: 'image', label: t`Images@photos`, hex: '#338ced', cls: 'bg-[#338ced]' },
   { id: 'video', label: t`Videos`, hex: '#00a888', cls: 'bg-[#00a888]' },
+  { id: 'image', label: t`Images@photos`, hex: '#338ced', cls: 'bg-[#338ced]' },
   { id: 'audio', label: t`Audio`, hex: '#4f62c4', cls: 'bg-[#4f62c4]' },
   { id: 'doc', label: t`Documents`, hex: '#c9a33a', cls: 'bg-[#c9a33a]' },
+  { id: 'zip', label: t`Archives`, hex: '#a0804f', cls: 'bg-[#a0804f]' },
+  { id: 'docker', label: t`Apps`, hex: '#3aa9bd', cls: 'bg-[#3aa9bd]' },
   { id: 'vm', label: t`Virtual machines`, hex: '#8b7fd9', cls: 'bg-[#8b7fd9]' },
-  { id: 'zip', label: t`Archives and disk images`, hex: '#a0804f', cls: 'bg-[#a0804f]' },
+  { id: 'snaps', label: t`Snapshots`, hex: '#c77fa6', cls: 'bg-[#c77fa6]' },
   { id: 'trash', label: t`Trash`, hex: '#9a7186', cls: 'bg-[#9a7186]' },
 ]
+/** Kinds that have a list of their files; the others are managed on pages of their own */
+const LISTED = ['video', 'image', 'audio', 'doc', 'zip'] as const
+export type Listed = (typeof LISTED)[number]
+export const listed = (id?: string | null): id is Listed => LISTED.some((x) => x === id)
 
-/** Color for a file type */
-export const kindColor = (kind?: string) => KINDS.find((x) => x.id === kind)?.cls ?? 'bg-grey'
-/** Colors used in SVG; system, Docker, snapshots etc. all count as Other */
+/** Colors used in SVG; system files and the like count as Other */
 export const kindHex = (kind?: string) => KINDS.find((x) => x.id === kind)?.hex ?? 'var(--color-grey)'
-export const kindName = (kind: string) =>
-  KINDS.find((x) => x.id === kind)?.label ?? ({ file: t`Other files`, docker: t`Docker data`, snaps: t`Snapshots`, system: t`System and other` } as Record<string, string>)[kind] ?? kind
+export const kindName = (kind: string) => KINDS.find((x) => x.id === kind)?.label ?? ({ file: t`Other files`, system: t`System and other` } as Record<string, string>)[kind] ?? kind
 
-/** Used space of a storage split by type; empty until statistics are ready */
-export function byKind(kinds: Record<string, number> | undefined, used: number, system: boolean) {
-  if (!kinds || !used) return null
-  const sum = Object.values(kinds).reduce((a, n) => a + n, 0)
+/** Part of the used space; files is empty for what isn't counted in files */
+export type Part = { id: string; label: string; n: number; files?: number; cls: string; hex: string }
+
+/** Used space of a storage split by kind: files from the list of all files, the rest from the space scan. Empty until the files are counted */
+export function partsOf(files: Record<string, Amount> | undefined, scanned: Record<string, number> | undefined, used: number): Part[] {
+  if (!files || !used) return []
+  const raw = KINDS.map((x) => ({ ...x, n: (listed(x.id) ? files[x.id]?.bytes : scanned?.[x.id]) ?? 0, files: listed(x.id) ? (files[x.id]?.files ?? 0) : undefined }))
+  const sum = raw.reduce((a, x) => a + x.n, 0)
   // When the same data is shared by several files, the sum is larger than actual usage
   const k = sum > used ? used / sum : 1
-  // Too small ones are merged into Other
-  const least = Math.min(1e8, used / 100)
-  const list = KINDS.map((x) => ({ label: x.label, n: (kinds[x.id] ?? 0) * k, cls: x.cls })).filter((x) => x.n >= least)
+  const list: Part[] = raw.map((x) => ({ ...x, n: x.n * k })).filter((x) => x.n > 0)
   const rest = used - list.reduce((a, x) => a + x.n, 0)
-  return rest >= least ? [...list, { label: system ? t`System and other` : t`Other`, n: rest, cls: 'bg-rest' }] : list
+  return rest > 0 ? [...list, { id: 'other', label: t`Other`, n: rest, cls: 'bg-rest', hex: 'var(--color-rest)' }] : list
+}
+
+/** The same parts of several storages added up */
+export function addParts(all: Part[][]): Part[] {
+  const out = new Map<string, Part>()
+  for (const p of all.flat()) {
+    const x = out.get(p.id)
+    out.set(p.id, x ? { ...x, n: x.n + p.n, files: p.files == null ? x.files : (x.files ?? 0) + p.files } : p)
+  }
+  const at = (id: string) => (KINDS.findIndex((x) => x.id === id) + 100) % 100
+  return [...out.values()].sort((a, b) => at(a.id) - at(b.id))
 }

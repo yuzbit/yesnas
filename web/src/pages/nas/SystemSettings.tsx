@@ -27,6 +27,7 @@ import { Security } from './system/Security'
 import { Protect } from './system/Protect'
 import { Summary, type SectionId } from './system/Summary'
 import { Updates } from './system/Updates'
+import { VmSettings } from './system/VmSettings'
 
 /*
  * System tab: on a computer the menu is on the left and the right shows only the selected group; go in the URL is the selected group, so it can be opened directly and back works.
@@ -44,12 +45,17 @@ export function SystemSettings() {
   usePoll(loadSecurity, 30_000)
   useEffect(() => void loadNotify(), [])
   // Which group was opened from search
-  // Remote access is now part of Network; old links still land there
+  // Remote access and Access & security are now part of Network; old links still land there
   const go = useQueryParam('go')
-  const target = go === 'remote' ? 'network' : go
+  const target = go === 'remote' || go === 'security' ? 'network' : go
   const phone = usePhone()
-  // Return to the top when switching groups
-  useEffect(() => void (!phone && window.scrollTo({ top: 0 })), [target, phone])
+  const ready = !!s
+  // Return to the top when switching groups, or go straight to the card the link is about
+  useEffect(() => {
+    const card = go === 'security' && document.getElementById('sys-security')
+    if (card) card.scrollIntoView({ block: 'start' })
+    else if (!phone) window.scrollTo({ top: 0 })
+  }, [go, target, phone, ready])
   if (!s)
     return (
       <div className="flex justify-center py-24 text-sub">
@@ -61,13 +67,14 @@ export function SystemSettings() {
     network: (
       <>
         <Network s={s} />
+        <Security s={s} />
         <Remote s={s} />
       </>
     ),
-    security: <Security s={s} />,
     protect: <Protect s={s} />,
     files: <FileServices />,
     engine: <ContainerSettings />,
+    vms: <VmSettings />,
     notify: <Notify />,
     update: <Updates s={s} />,
     power: <PowerSettings />,

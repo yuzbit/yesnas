@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties, type ReactNode } from 'react'
+import { useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { cn } from '../lib/cn'
 import { Icon } from './Icon'
 import { ICON } from './icons'
@@ -20,6 +20,27 @@ export type Column<T> = {
   className?: string
   /** Click the header to sort; empty dir means the table isn't currently sorted by this column */
   sort?: { dir: 'asc' | 'desc' | null; onClick: () => void }
+  /** With the table's resize key: drag the line on the column's left edge to change its width */
+  resizable?: boolean
+}
+
+const MIN = 48 // narrowest a dragged column gets, in px
+
+/** Column widths the user dragged, kept per table in the browser */
+function useWidths(key?: string) {
+  const name = `yesnas.cols.${key}`
+  const [widths, setWidths] = useState<Record<string, number>>(() => {
+    try {
+      return key ? (JSON.parse(localStorage.getItem(name) ?? '{}') as Record<string, number>) : {}
+    } catch {
+      return {}
+    }
+  })
+  const save = (w: Record<string, number>) => {
+    setWidths(w)
+    if (key) localStorage.setItem(name, JSON.stringify(w))
+  }
+  return [widths, save] as const
 }
 
 const SHOW: Record<Breakpoint, string> = { sm: 'hidden sm:flex', md: 'hidden md:flex', lg: 'hidden lg:flex', xl: 'hidden xl:flex' }
@@ -50,6 +71,7 @@ export function DataTable<T>({
   empty,
   dense,
   gap = 'gap-x-5 lg:gap-x-8',
+  resize,
 }: {
   columns: Column<T>[]
   rows: T[]
@@ -66,32 +88,81 @@ export function DataTable<T>({
   dense?: boolean
   /** Column gap, default gap-x-5 lg:gap-x-8 */
   gap?: string
+  /** Turns on dragging the width of resizable columns; the widths are kept under this name */
+  resize?: string
 }) {
-  const style = templates(columns)
+  const [widths, setWidths] = useWidths(resize)
+  const cols = resize ? columns.map((c) => (c.resizable && widths[c.key] ? { ...c, width: `${widths[c.key]}px` } : c)) : columns
+  const style = templates(cols)
+  const head = useRef<HTMLDivElement>(null)
+  // Dragging the line between two columns: the column on the right takes what the one on the left gives up,
+  // or the flexible column (the name) does when the left one isn't resizable
+  const drag = (i: number) => (e: PointerEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const cells = [...(head.current?.children ?? [])] as HTMLElement[]
+    const width = (j: number) => cells[j]?.getBoundingClientRect().width ?? 0
+    const me = columns[i]
+    const left = columns[i - 1]?.resizable ? columns[i - 1] : undefined
+    const start = { x: e.clientX, me: width(i), left: left ? width(i - 1) : 0 }
+    const move = (ev: globalThis.PointerEvent) => {
+      let dx = ev.clientX - start.x
+      dx = Math.min(dx, start.me - MIN)
+      if (left) dx = Math.max(dx, MIN - start.left)
+      const next = { ...widths, [me.key]: Math.round(start.me - dx) }
+      if (left) next[left.key] = Math.round(start.left + dx)
+      setWidths(next)
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      document.body.style.cursor = ''
+    }
+    document.body.style.cursor = 'col-resize'
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+  // a double click puts the column back to its own width
+  const reset = (key: string) => {
+    const next = { ...widths }
+    delete next[key]
+    setWidths(next)
+  }
   const { show, menu } = useContextMenu()
   // Both clicks must land on the same row: the first may already have changed the list
   const first = useRef('')
   return (
     <div role="table" style={style}>
-      <div role="row" className={cn(GRID, gap, 'border-b border-edge py-2.5 text-xs text-sub max-sm:hidden')}>
-        {columns.map((c) => (
+      <div ref={head} role="row" className={cn(GRID, gap, 'border-b border-edge py-2.5 text-xs text-sub max-sm:hidden')}>
+        {columns.map((c, i) => (
           <div
             key={c.key}
             role="columnheader"
             aria-sort={c.sort?.dir ? (c.sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
-            className={cn('min-w-0 truncate', c.show ? SHOW[c.show] : 'flex', ALIGN[c.align ?? 'left'])}
+            className={cn('relative min-w-0', c.show ? SHOW[c.show] : 'flex', ALIGN[c.align ?? 'left'])}
           >
+            {resize && c.resizable && (
+              <span
+                aria-hidden
+                data-tip={t`Drag to resize, double-click to reset`}
+                onPointerDown={drag(i)}
+                onDoubleClick={() => reset(c.key)}
+                className="group/rs absolute -inset-y-2.5 -left-3 z-10 flex w-3 cursor-col-resize justify-center lg:-left-[18px]"
+              >
+                <span className="w-px bg-edge transition-colors group-hover/rs:bg-accent" />
+              </span>
+            )}
             {c.sort ? (
               <button
                 type="button"
                 onClick={c.sort.onClick}
                 className={cn('group/sort flex items-center gap-1 transition-colors hover:text-ink', c.align === 'right' && 'flex-row-reverse', c.sort.dir && 'text-ink')}
               >
-                {c.header}
+                <span className="truncate">{c.header}</span>
                 <Icon d={ICON.chevron} size={11} stroke={2.2} className={cn('shrink-0 transition', c.sort.dir === 'asc' && 'rotate-180', !c.sort.dir && 'opacity-0 group-hover/sort:opacity-50')} />
               </button>
             ) : (
-              c.header
+              <span className="min-w-0 truncate">{c.header}</span>
             )}
           </div>
         ))}

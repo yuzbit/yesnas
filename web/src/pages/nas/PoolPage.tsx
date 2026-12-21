@@ -10,7 +10,7 @@ import { leftText } from '../../api/tasks'
 import { poolBusy } from '../../api/pools'
 import { useStore } from '../../lib/store'
 import type { Disk, Pool } from '../../api/types'
-import { byKind, kindHex, kindName } from '../../api/usage'
+import { kindHex, kindName, partsOf, useKinds } from '../../api/usage'
 import { Amount } from '../../components/Amount'
 import { Columns, Donut, Ring } from '../../components/charts'
 import { Segmented } from '../../components/form'
@@ -128,7 +128,7 @@ export function PoolPage({ pool: p, pools, disks, items, onSpare, onReplace }: {
         <div className="mt-8 grid grid-cols-2 gap-3 md:gap-4 md:grid-cols-3">
           <Kpi
             title={t`Used`}
-            sub={t`${disk(p.size)} total`}
+            sub={t`${disk(p.used + p.free)} total`}
             side={
               <Ring pct={pct} color={pct >= 90 ? 'var(--color-orange-300)' : 'var(--color-accent)'} size={58}>
                 <span className="text-sm tabular-nums">{Math.round(pct)}%</span>
@@ -163,8 +163,8 @@ export function PoolPage({ pool: p, pools, disks, items, onSpare, onReplace }: {
 const SHOWN = [t`Test speed`, t`Scrub`]
 
 export const Card = ({ title, aside, className, children }: { title: string; aside?: ReactNode; className?: string; children: ReactNode }) => (
-  <section className={cn('card min-w-0 p-5', className)}>
-    <h3 className="mb-4 flex min-h-7 items-center justify-between gap-3 text-[13px] font-medium text-sub">
+  <section className={cn('card card-pad min-w-0', className)}>
+    <h3 className="mb-4 flex items-center justify-between gap-3 text-[13px] font-medium text-sub">
       {title}
       {aside && <span className="text-xs font-normal">{aside}</span>}
     </h3>
@@ -174,8 +174,8 @@ export const Card = ({ title, aside, className, children }: { title: string; asi
 
 /** Titles, numbers and notes of the three cards line up: the title row is as tall as the toggle on the right, and the ring on the left matches the number plus note */
 export const Kpi = ({ title, aside, side, sub, children, className }: { title: string; aside?: ReactNode; side?: ReactNode; sub: ReactNode; children: ReactNode; className?: string }) => (
-  <section className={cn('card min-w-0 p-4 md:p-5', className)}>
-    <h3 className="mb-2 flex h-8 items-center justify-between gap-2 text-xs whitespace-nowrap text-sub">
+  <section className={cn('card card-pad min-w-0', className)}>
+    <h3 className="mb-2 flex h-5 items-center justify-between gap-2 text-xs whitespace-nowrap text-sub">
       {title}
       {aside}
     </h3>
@@ -280,8 +280,8 @@ function Analysis({
   }
 
   // Breakdown: colors per type, tiny ones merged into Other
-  const segs = byKind(root.kinds, root.used, !!root.system) ?? []
-  const slices = [...segs.map((s) => ({ label: s.label, n: s.n, color: hexOf(s.cls) })).sort((a, b) => b.n - a.n), { label: t`Free@space`, n: root.free, color: FREE }]
+  const counted = useKinds()
+  const slices = [...partsOf(counted?.[root.path], root.kinds, root.used).map((s) => ({ label: s.label, n: s.n, color: s.hex })).sort((a, b) => b.n - a.n), { label: t`Free@space`, n: root.free, color: FREE }]
   const cap = root.used + root.free
   // Monthly growth: the largest types drawn separately, the rest merged into Other
   const months = monthsOf(root)
@@ -365,7 +365,7 @@ function Analysis({
                 >
                   <span className={cn('size-2 shrink-0 rounded-full', s.color === FREE && 'ring-1 ring-dash')} style={{ background: s.color }} />
                   <span className="min-w-0 flex-1 truncate text-sub">{s.label}</span>
-                  <span className="tabular-nums">{disk(s.n)}</span>
+                  <span className="tabular-nums">{s.n < 1e9 ? bytes(Math.round(s.n)) : disk(s.n)}</span>
                   <span className="w-9 text-right text-mute tabular-nums">{cap ? Math.round((s.n / cap) * 100) : 0}%</span>
                 </li>
               ))}
@@ -520,8 +520,6 @@ async function cleanLogs(spin: () => void) {
 }
 // With more disks than this, the disk card takes a full row
 const WIDE = 8
-const hexOf = (cls: string) => cls.match(/#[0-9a-f]{6}/i)?.[0] ?? (cls === 'bg-rest' ? 'var(--color-rest)' : GREY)
-
 /** The last 12 months, oldest first, including months with no growth */
 function monthsOf(root: Root): [string, Record<string, number>][] {
   const out: [string, Record<string, number>][] = []

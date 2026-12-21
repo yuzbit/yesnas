@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Highlight } from '../../components/Highlight'
 import { Icon } from '../../components/Icon'
 import { ICON } from '../../components/icons'
 import { Popover } from '../../components/overlay'
@@ -46,8 +47,10 @@ function HistoryPanel({ hist, onFill, onRun }: { hist: string[]; onFill: (cmd: s
       className="group flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 font-mono text-xs outline-none transition-colors hover:bg-tint/[0.04] focus-visible:bg-tint/[0.06]"
     >
       <span className="shrink-0 text-mute">$</span>
-      <span className="min-w-0 flex-1 truncate text-ink-2">{cmd}</span>
-      {sub && <span className="shrink-0 font-sans text-[11px] text-mute group-hover:hidden">{sub}</span>}
+      <span className="min-w-0 flex-1 truncate text-ink-2">
+        <Highlight text={cmd} q={q} />
+      </span>
+      {sub && <span className="shrink-0 font-sans text-[11px] text-mute group-hover:hidden"><Highlight text={sub} q={q} /></span>}
       <button
         type="button"
         title={kept.includes(cmd) ? t`Unpin` : t`Pin`}

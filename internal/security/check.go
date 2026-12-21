@@ -69,7 +69,7 @@ func (s *Service) check(ctx context.Context) {
 	wg.Go(func() { add(checkContainers(ctx)...) })
 	wg.Go(func() { add(checkAutoUpdate(ctx)) })
 	s.mu.Lock()
-	monitor, outside := s.st.Monitor, s.st.Outside
+	monitor, closed := s.st.Monitor, s.closed
 	s.mu.Unlock()
 	if monitor {
 		add(Check{ID: "monitor", Level: "ok", Title: "Intrusion detection is on"})
@@ -77,10 +77,10 @@ func (s *Service) check(ctx context.Context) {
 		add(Check{ID: "monitor", Level: "warn", Title: "Intrusion detection is off", Text: "If someone changes SSH, sudo, or scheduled tasks, adds an account, or runs malware, no one will know", Fix: "monitor"})
 	}
 	add(s.checkVirus())
-	if outside {
+	if closed {
 		add(Check{ID: "outside", Level: "ok", Title: "Only selected ports are reachable from the internet"})
 	} else if open := listeningPorts(); open["22"] || open["445"] || open["8088"] {
-		add(Check{ID: "outside", Level: "warn", Title: "Remote access isn't restricted", Text: "If your router forwards ports, SSH, file sharing, and the admin page may be reachable from the internet. Turn on the restriction so only the ports you allow can be reached.", Go: "#/nas?tab=system&go=remote"})
+		add(Check{ID: "outside", Level: "warn", Title: "Remote access isn't restricted", Text: "If your router forwards ports, SSH, file sharing, and the admin page may be reachable from the internet. The firewall rules couldn't be set.", Fix: "outside"})
 	}
 	wg.Wait()
 	out = slices.DeleteFunc(out, func(c Check) bool { return c.ID == "" }) // items that cannot be checked
@@ -165,7 +165,7 @@ func (s *Service) checkUsers(ctx context.Context) Check {
 	if len(no) == 0 {
 		return Check{ID: "two", Level: "ok", Title: "All admins use two-factor authentication"}
 	}
-	return Check{ID: "two", Level: "warn", Title: "Some admins don't use two-factor authentication", Text: strings.Join(no, ", ") + " can sign in with just a password. If it leaks, someone else could take over the whole NAS", Go: "#/nas?tab=system&go=security"}
+	return Check{ID: "two", Level: "warn", Title: "Some admins don't use two-factor authentication", Text: strings.Join(no, ", ") + " can sign in with just a password. If it leaks, someone else could take over the whole NAS", Go: "#/me"}
 }
 
 func (s *Service) checkSSH(ctx context.Context) []Check {
@@ -324,6 +324,8 @@ func (s *Service) fix(ctx context.Context, id string) error {
 	switch id {
 	case "ransom":
 		return s.setRansom(ctx, true)
+	case "outside":
+		return s.restrict(ctx)
 	case "guard":
 		if s.Guard == nil {
 			return errors.New("Not ready yet")

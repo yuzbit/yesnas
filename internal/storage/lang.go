@@ -19,8 +19,8 @@ func defaultName(name string) bool {
 // Earlier versions wrote it in Chinese (written here as code points, so the source stays English).
 var systemPool = regexp.MustCompile(`^(System drive|System Drive|\x{7cfb}\x{7edf}\x{76d8})( \d+)?$`)
 
-// poolName shows a system-given pool name in lang.
-func poolName(lang, name string) string {
+// PoolName shows a system-given pool name in lang; names the user chose stay as they are.
+func PoolName(lang, name string) string {
 	if m := systemPool.FindStringSubmatch(name); m != nil {
 		return i18n.T(lang, "System drive") + m[2]
 	}
@@ -34,7 +34,7 @@ func poolName(lang, name string) string {
 func LayoutIn(lang string, l Layout) Layout {
 	l.Pools = slices.Clone(l.Pools)
 	for i := range l.Pools {
-		l.Pools[i].Name = poolName(lang, l.Pools[i].Name)
+		l.Pools[i].Name = PoolName(lang, l.Pools[i].Name)
 	}
 	if lang != i18n.Zh {
 		return l
@@ -64,7 +64,7 @@ func LayoutIn(lang string, l Layout) Layout {
 func VolumesIn(lang string, list []Volume) []Volume {
 	list = slices.Clone(list)
 	for i := range list {
-		list[i].Name = poolName(lang, list[i].Name)
+		list[i].Name = PoolName(lang, list[i].Name)
 	}
 	return list
 }

@@ -43,6 +43,9 @@ func run(ctx context.Context) error {
 		defer cancel()
 		return vm.Down(ctx, os.Args[2])
 	}
+	if len(os.Args) > 2 && os.Args[1] == "vm-run" { // runs one VM inside its service: QEMU is started afresh each time the guest restarts
+		os.Exit(vm.Run(os.Args[2:]))
+	}
 	if len(os.Args) == 4 && os.Args[1] == "pdf" { // reads PDFs during search
 		return search.PDF(os.Stdout, os.Args[2], os.Args[3])
 	}

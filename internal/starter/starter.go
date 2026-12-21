@@ -80,6 +80,8 @@ type Brief struct {
 	Desc Text     `json:"desc"`
 	Size string   `json:"size"`
 	Art  []string `json:"art"`
+	// State is installing while it waits or is being installed, installed once its project exists
+	State string `json:"state,omitempty"`
 }
 
 type pending struct {
@@ -117,6 +119,7 @@ type Service struct {
 	Lang     func(ctx context.Context) string // the language the admins use
 
 	mu     sync.Mutex
+	adding sync.Mutex // one add at a time, so two don't overwrite each other's pick
 	cached []App
 	at     time.Time
 }
@@ -156,6 +159,7 @@ func (s *Service) apps(ctx context.Context) ([]App, error) {
 func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/setup/apps", s.offer)
 	mux.HandleFunc("POST /api/v1/setup/apps", s.pick)
+	mux.HandleFunc("POST /api/v1/setup/apps/{id}", s.add)
 }
 
 // offer lists the apps for the setup page; none when the release center can't be reached, as they couldn't be installed anyway
@@ -169,10 +173,57 @@ func (s *Service) offer(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Warn("apps for setup", "err", err)
 	}
+	var p pending
+	_ = s.store.Load(r.Context(), key, &p)
 	for _, a := range apps {
-		out = append(out, Brief{a.ID, a.Name, a.Desc, a.Size, a.Art})
+		state := ""
+		switch {
+		case slices.Contains(p.Apps, a.ID):
+			state = "installing"
+		case s.Has(a.ID):
+			state = "installed"
+		}
+		out = append(out, Brief{a.ID, a.Name, a.Desc, a.Size, a.Art, state})
 	}
 	httpx.JSON(w, out)
+}
+
+// add installs one app of the list after setup, from the App Store, in the background like the apps picked in setup
+func (s *Service) add(w http.ResponseWriter, r *http.Request) {
+	if !auth.IsAdmin(r.Context()) {
+		httpx.Fail(w, http.StatusForbidden, "Only admins can do this")
+		return
+	}
+	id := r.PathValue("id")
+	apps, err := s.apps(r.Context())
+	if err != nil {
+		httpx.Fail(w, http.StatusBadGateway, "Couldn't reach the release center")
+		return
+	}
+	if !slices.ContainsFunc(apps, func(a App) bool { return a.ID == id }) {
+		httpx.Fail(w, http.StatusNotFound, "No such app")
+		return
+	}
+	s.adding.Lock()
+	defer s.adding.Unlock()
+	var p pending
+	if err := s.store.Load(r.Context(), key, &p); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "Saving failed")
+		return
+	}
+	if !slices.Contains(p.Apps, id) {
+		if s.Has(id) {
+			httpx.Fail(w, http.StatusConflict, "Already installed")
+			return
+		}
+		p.Apps = append(p.Apps, id)
+		if err := s.store.Save(r.Context(), key, p); err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "Saving failed")
+			return
+		}
+	}
+	s.poke()
+	httpx.JSON(w, map[string]bool{"ok": true})
 }
 
 // pick saves the apps to install; they are installed once the system runs from where it was set up to

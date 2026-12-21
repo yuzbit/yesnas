@@ -1,6 +1,7 @@
 import { hrefNeed, useCan } from '../api/access'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Highlight } from './Highlight'
 import { backups } from '../api/backups'
 import { statusOf } from '../api/docker'
 import { KIND_ICON, kindOf, thumbUrl } from '../api/files'
@@ -95,21 +96,6 @@ const appItems = ({ app, group: g }: { app: WebApp; group: AppGroup }): Item[] =
   const rest = (g.total ?? 0) - list.length
   if (g.more && rest > 0) list.push({ id: `${app.id}-${g.kind}-more`, group, title: t`${rest} more`, icon: ICON.more, href: appHref(app.id, g.more), tile: g.tile, plus: rest })
   return list
-}
-
-/** Highlight the matched text */
-function Marked({ text, words }: { text: string; words: string[] }) {
-  if (!words.length) return text
-  const parts = text.split(new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi'))
-  return parts.map((s, i): ReactNode =>
-    i % 2 ? (
-      <span key={i} className="text-ink md:text-accent">
-        {s}
-      </span>
-    ) : (
-      s
-    ),
-  )
 }
 
 /** Thumbnail; an icon when it can't be made */
@@ -336,7 +322,7 @@ export function CommandPalette() {
   const touch = isTouch()
   const on = (i: number) => i === active && !touch
   const line = (r: Item, i: number) => {
-    const under = r.hit?.text ? <Marked text={r.hit.text} words={words} /> : r.hit ? r.sub : ''
+    const under = r.hit?.text ? <Highlight text={r.hit.text} q={words} /> : r.hit ? r.sub : ''
     return (
       <div
         key={r.id}
@@ -359,7 +345,7 @@ export function CommandPalette() {
               {r.img ? <img src={r.img} alt="" loading="lazy" draggable={false} className="size-full object-cover" /> : pictured(r.hit) ? <Thumb hit={r.hit!} className="size-full" /> : <Icon d={r.icon} size={18} stroke={1.6} />}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[15px] md:text-sm">{r.hit?.text ? r.title : <Marked text={r.title} words={words} />}</span>
+              <span className="block truncate text-[15px] md:text-sm">{r.hit?.text ? r.title : <Highlight text={r.title} q={words} />}</span>
               {under && <span className={cn('mt-0.5 block truncate text-xs text-sub', !r.hit?.text && 'md:hidden')}>{under}</span>}
             </span>
             {r.hit ? (
@@ -384,7 +370,7 @@ export function CommandPalette() {
   }
   /** A row on phones: settings and apps are text only, files have an icon and location */
   const phoneLine = (r: Item, i: number) => {
-    const under = r.hit?.text ? <Marked text={r.hit.text} words={words} /> : r.hit && r.sub
+    const under = r.hit?.text ? <Highlight text={r.hit.text} q={words} /> : r.hit && r.sub
     return (
       <div
         key={r.id}

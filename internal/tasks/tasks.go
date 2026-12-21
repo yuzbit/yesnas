@@ -49,6 +49,7 @@ type Task struct {
 	Ref    string  `json:"ref,omitempty"`    // the number the web page uses to act on this task
 	Folder bool    `json:"folder,omitempty"` // upload: the unfinished part is in the folder, so the folder must be selected again
 	Can    bool    `json:"can,omitempty"`    // can be paused
+	Del    bool    `json:"del,omitempty"`    // can be deleted while running
 	Off    bool    `json:"off,omitempty"`    // the user clicked pause; waiting for a time does not count
 	When   string  `json:"when,omitempty"`
 	By     string  `json:"by,omitempty"` // who started it on the web page; empty when the background did it itself   // when to run: empty means any time, or night, idle
@@ -138,6 +139,15 @@ func (s *Service) Routes(mux *http.ServeMux) {
 			httpx.Fail(w, http.StatusBadRequest, "Invalid task ID")
 			return
 		}
+		// a running task that can be deleted ends first; its record goes when it has
+		if running, err := s.kill(id); running {
+			if err != nil {
+				httpx.Fail(w, http.StatusConflict, err.Error())
+				return
+			}
+			httpx.JSON(w, struct{}{})
+			return
+		}
 		s.remove(func(t Task) bool { return t.ID == id && t.State != Run })
 		httpx.JSON(w, struct{}{})
 	})
@@ -164,7 +174,11 @@ func (s *Service) begin(source, key, name, detail string) (id int64, end func(er
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if i := slices.IndexFunc(s.list, func(t Task) bool { return t.ID == id }); i >= 0 {
+			gone := s.list[i].gate != nil && s.list[i].gate.gone
 			s.finish(&s.list[i], err)
+			if gone {
+				s.drop(func(t Task) bool { return t.ID == id })
+			}
 			s.trim()
 			s.publish()
 		}
@@ -310,7 +324,7 @@ func (s *Service) add(t Task) int64 {
 func (s *Service) finish(t *Task, err error) {
 	t.State, t.End, t.Left, t.Speed = Done, time.Now().UnixMilli(), -1, 0
 	t.Error, t.Paused, t.Wait, t.Folder, t.Ref = "", false, "", false, ""
-	t.Can, t.Off, t.When, t.gate = false, false, "", nil
+	t.Can, t.Del, t.Off, t.When, t.gate = false, false, false, "", nil
 	if err != nil {
 		t.State, t.Error = Fail, err.Error()
 	}

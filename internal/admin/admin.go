@@ -149,6 +149,8 @@ func (m *Manager) Do(ctx context.Context, action string, r Request) (Result, err
 		return Result{Message: fmt.Sprintf("Changed SSH port to %d", r.Port)}, sshPort(ctx, r.Port)
 	case "ssh-keys":
 		return Result{Message: "SSH now allows only key sign-in"}, keysOnly(ctx)
+	case "ssh-pass":
+		return Result{Message: "SSH allows password sign-in again"}, sshdSet(ctx, map[string]string{"PasswordAuthentication": "yes"})
 	case "outside":
 		return Result{}, outside(ctx, r.On, r.Ports)
 	case "file-undo":
@@ -170,6 +172,8 @@ func (m *Manager) Do(ctx context.Context, action string, r Request) (Result, err
 		return Result{Message: "Restart requested from the web interface"}, later("reboot")
 	case "shutdown":
 		return Result{Message: "Shutdown requested from the web interface"}, later("poweroff")
+	case "usb-boot":
+		return Result{Message: "Restart from a USB drive requested from the web interface"}, stickBoot(ctx, r.Value)
 	}
 	return Result{}, errors.New("Unknown action")
 }

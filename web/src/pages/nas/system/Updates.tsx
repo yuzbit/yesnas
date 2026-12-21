@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { host } from '../../../api/live'
 import { checkRelease, installRelease, power, saveSystem, setBeta } from '../../../api/system'
-import { SettingRow, SettingsPanel } from '../../../components/Settings'
+import { DialogRow, NavRow, SettingRow, SettingsPanel } from '../../../components/Settings'
 import { Dialog } from '../../../components/overlay'
-import { Badge, Button, Toggle } from '../../../components/ui'
+import { Badge, Button, DialogActions, Toggle } from '../../../components/ui'
 import { confirm } from '../../../lib/confirm'
 import { ago, bytes } from '../../../lib/format'
 import { useStore } from '../../../lib/store'
@@ -30,6 +30,7 @@ export function Updates({ s }: Props) {
   const [list, setList] = useState(false)
   const [notes, setNotes] = useState(false)
   const [checking, setChecking] = useState(false)
+  const [autoOpen, setAutoOpen] = useState(false)
   const [updating, setUpdating] = useState(false)
   const last = Math.max(u.checkedAt, r.checkedAt)
   const docker = u.packages.some((p) => /^(docker|containerd)/.test(p.name))
@@ -59,11 +60,6 @@ export function Updates({ s }: Props) {
     setUpdating(true)
     if (!(await installRelease(r.build))) setUpdating(false) // On success, the whole page refreshes after the new version starts
   }
-  const auto = (patch: Partial<typeof u>, what: string) => {
-    const next = { ...u, ...patch }
-    void saveSystem('auto-update', { check: next.auto, security: next.security, all: next.all }, what, { updates: next })
-  }
-
   return (
     <>
       <SettingsPanel id="sys-update" title={t`System update`}>
@@ -150,28 +146,14 @@ export function Updates({ s }: Props) {
             {t`Check now`}
           </Button>
         </SettingRow>
-        <SettingRow title={t`Check for updates automatically`} desc={t`Notifies you when updates are available`}>
-          <Toggle
-            on={u.auto}
-            label={t`Check for updates automatically`}
-            onChange={(v) => auto({ auto: v, security: v && u.security, all: v && u.all }, v ? t`Automatic update checks turned on` : t`Automatic update checks turned off`)}
-          />
-        </SettingRow>
-        <SettingRow title={t`Install security patches automatically`} desc={t`Every day between 6 and 7 AM. Won't restart automatically`}>
-          <Toggle
-            on={u.security}
-            label={t`Install security patches automatically`}
-            onChange={(v) => auto({ security: v, auto: v || u.auto, all: v && u.all }, v ? t`Automatic security patches turned on` : t`Automatic security patches turned off`)}
-          />
-        </SettingRow>
-        {/* regular updates go through the same automatic installer, so turning this on turns on the two above */}
-        <SettingRow title={t`Install regular updates automatically`} desc={t`Bug fixes and improvements to system software, installed at the same time`}>
-          <Toggle
-            on={u.all}
-            label={t`Install regular updates automatically`}
-            onChange={(v) => auto({ all: v, security: v || u.security, auto: v || u.auto }, v ? t`Automatic regular updates turned on` : t`Automatic regular updates turned off`)}
-          />
-        </SettingRow>
+        <NavRow
+          title={t`Automatic updates`}
+          desc={u.security ? t`Every day between 6 and 7 AM. Won't restart automatically` : u.auto ? t`Notifies you when updates are available` : undefined}
+          dot={u.auto ? 'ok' : 'mute'}
+          value={u.all ? t`All updates` : u.security ? t`Security patches` : u.auto ? t`Check only` : t`Not enabled`}
+          onClick={() => setAutoOpen(true)}
+        />
+        <AutoDialog u={u} open={autoOpen} onClose={() => setAutoOpen(false)} />
         {r.can && (
           <SettingRow title={t`Get beta versions`} desc={t`Try new YesNAS features early. They may be less stable`}>
             <Toggle on={r.beta} label={t`Get beta versions`} onChange={(v) => void setBeta(v)} />
@@ -182,6 +164,7 @@ export function Updates({ s }: Props) {
       <Dialog
         open={notes}
         onClose={() => setNotes(false)}
+        size="sm"
         title={t`YesNAS ${next?.version ?? ''}`}
         desc={next?.publishedAt ? ago(Date.parse(next.publishedAt)) : undefined}
         footer={<Button variant="primary" onClick={() => setNotes(false)}>{t`Done`}</Button>}
@@ -196,7 +179,7 @@ export function Updates({ s }: Props) {
         </ul>
       </Dialog>
 
-      <Dialog open={list} onClose={() => setList(false)} title={t`What's new`} desc={t`${n} packages`} footer={<Button variant="primary" onClick={() => setList(false)}>{t`Done`}</Button>}>
+      <Dialog open={list} onClose={() => setList(false)} size="sm" title={t`What's new`} desc={t`${n} packages`} footer={<Button variant="primary" onClick={() => setList(false)}>{t`Done`}</Button>}>
         <ul className="divide-y divide-edge">
           {u.packages.map((p) => (
             <li key={p.name} className="py-2.5">
@@ -210,5 +193,46 @@ export function Updates({ s }: Props) {
         </ul>
       </Dialog>
     </>
+  )
+}
+
+type Upd = Props['s']['updates']
+
+/** Automatic updates: checking, security patches and regular updates, saved together; each needs the one above it */
+function AutoDialog({ u, open, onClose }: { u: Upd; open: boolean; onClose: () => void }) {
+  const [v, setV] = useState({ auto: false, security: false, all: false })
+  const [last, setLast] = useState(false)
+  if (open !== last) {
+    setLast(open)
+    if (open) setV({ auto: u.auto, security: u.security, all: u.all })
+  }
+  const same = v.auto === u.auto && v.security === u.security && v.all === u.all
+  const save = async () => {
+    if (await saveSystem('auto-update', { check: v.auto, security: v.security, all: v.all }, t`Update settings saved`, { updates: { ...u, ...v } })) onClose()
+  }
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="sm"
+      title={t`Automatic updates`}
+      footer={
+        <DialogActions onCancel={onClose} disabled={same} onClick={save}>
+          {t`Save`}
+        </DialogActions>
+      }
+    >
+      <div>
+        <DialogRow label={t`Check for updates automatically`} desc={t`Notifies you when updates are available`}>
+          <Toggle on={v.auto} label={t`Check for updates automatically`} onChange={(auto) => setV({ auto, security: auto && v.security, all: auto && v.all })} />
+        </DialogRow>
+        <DialogRow label={t`Install security patches automatically`} desc={t`Every day between 6 and 7 AM. Won't restart automatically`} off={!v.auto}>
+          <Toggle on={v.security} label={t`Install security patches automatically`} onChange={(security) => setV({ ...v, security, all: security && v.all })} />
+        </DialogRow>
+        <DialogRow label={t`Install regular updates automatically`} desc={t`Bug fixes and improvements to system software, installed at the same time`} off={!v.security}>
+          <Toggle on={v.all} label={t`Install regular updates automatically`} onChange={(all) => setV({ ...v, all })} />
+        </DialogRow>
+      </div>
+    </Dialog>
   )
 }

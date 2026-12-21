@@ -3,7 +3,7 @@ import { channelCount, CHANNELS, notify, PUSH_KINDS, pushKey, saveNotify, testNo
 import { Checkbox, Field, Input, Select } from '../../../components/form'
 import { Dialog } from '../../../components/overlay'
 import { Button, Callout, Toggle } from '../../../components/ui'
-import { SettingRow, SettingsPanel } from '../../../components/Settings'
+import { NavRow, SettingRow, SettingsPanel } from '../../../components/Settings'
 import { prompt } from '../../../lib/confirm'
 import { emailError } from '../../../lib/net'
 import { useStore } from '../../../lib/store'
@@ -110,11 +110,14 @@ export function Notify() {
         {columns.map((c) => {
           const err = n.errors[errorKey[c.id]]
           return (
-            <SettingRow key={c.id} title={c.name} desc={<span className={cn('block truncate', err && 'text-red-300')}>{err ? t`Couldn't send: ${err}` : c.detail || t`Not set up`}</span>}>
-              <Button size="sm" onClick={c.edit}>
-                {c.detail ? t`Change` : t`Set up`}
-              </Button>
-            </SettingRow>
+            <NavRow
+              key={c.id}
+              title={c.name}
+              desc={err ? <span className="text-red-300">{t`Couldn't send: ${err}`}</span> : undefined}
+              dot={err ? 'bad' : c.detail ? 'ok' : 'mute'}
+              value={c.detail || t`Not configured@status`}
+              onClick={c.edit}
+            />
           )
         })}
         <SettingRow title={t`Do Not Disturb`} desc={t`23:00 to 07:00 the next day, only critical alerts are sent. The rest are sent together as a summary at 07:00`}>
@@ -179,6 +182,7 @@ function PushDialog({ n, open, onClose }: { n: Config; open: boolean; onClose: (
     <Dialog
       open={open}
       onClose={onClose}
+      size="sm"
       title={t`Push services`}
       footer={
         <>
@@ -194,7 +198,7 @@ function PushDialog({ n, open, onClose }: { n: Config; open: boolean; onClose: (
     >
       <div className="space-y-5">
         <Field label={t`Service`}>{(id) => <Select id={id} value={kind} onChange={(v) => (setKind(v), setKey(''))} options={PUSH_KINDS} />}</Field>
-        <div className="flex items-center gap-5 rounded-lg border border-edge p-4">
+        <div className="flex items-center gap-4 rounded-lg border border-edge p-4">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-3">
               <img src={`/push/${k.icon}`} alt="" className="size-10 shrink-0 rounded-[9px]" />
@@ -213,7 +217,7 @@ function PushDialog({ n, open, onClose }: { n: Config; open: boolean; onClose: (
             </ol>
           </div>
           <a href={k.url} target="_blank" rel="noreferrer" className="shrink-0 text-center text-xs text-sub hover:text-ink">
-            <img src={`/push/${k.id}-qr.svg`} alt={t`${k.app} QR code`} className="mb-1.5 size-28 rounded-md" />
+            <img src={`/push/${k.id}-qr.svg`} alt={t`${k.app} QR code`} className="mb-1.5 size-24 rounded-md" />
             {k.scan}
           </a>
         </div>
@@ -293,7 +297,7 @@ export function MailDialog({ n, open, onClose, sender }: { n: Config; open: bool
     <Dialog
       open={open}
       onClose={onClose}
-      size="lg"
+      size="sm"
       title={sender ? t`Set up sender email` : t`Email notifications`}
       footer={
         <>
@@ -314,8 +318,8 @@ export function MailDialog({ n, open, onClose, sender }: { n: Config; open: bool
         </>
       }
     >
-      <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_96px_140px]">
-        <Field label={t`SMTP server`} error={e('host')}>
+      <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-5">
+        <Field label={t`SMTP server`} error={e('host')} className="col-span-2">
           {(id) => (
             <Input
               id={id}
@@ -355,7 +359,7 @@ export function MailDialog({ n, open, onClose, sender }: { n: Config; open: bool
           ))}
         </datalist>
       </div>
-      <div className="mt-5 grid gap-5 sm:grid-cols-2">
+      <div className="mt-5 grid gap-5">
         <Field label={t`Account`} error={e('user')}>
           {(id) => <Input id={id} value={m.user} onChange={(ev) => set({ user: ev.target.value.trim() })} placeholder="name@example.com" autoComplete="off" invalid={!!e('user')} spellCheck={false} />}
         </Field>

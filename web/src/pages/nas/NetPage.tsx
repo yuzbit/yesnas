@@ -134,7 +134,7 @@ export function NetPage({ m, v, items }: { m?: NetMount; v?: Volume; items: Menu
 
       <div className={cn('mt-4 grid gap-4', m && 'lg:grid-cols-[minmax(0,1fr)_340px]')}>
         {m && (
-          <section id="net-edit" className="card min-w-0 scroll-mt-6 p-5">
+          <section id="net-edit" className="card card-pad min-w-0 scroll-mt-6">
             <h3 className="mb-5 text-[13px] font-medium text-sub">{t`Connection settings`}</h3>
             <AddMountDialog key={`${m.id}-${form}`} open inline edit={m} onClose={() => setForm((n) => n + 1)} />
           </section>

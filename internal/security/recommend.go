@@ -2,7 +2,6 @@ package security
 
 import (
 	"context"
-	"slices"
 
 	"yesnas/internal/events"
 )
@@ -29,9 +28,9 @@ func (s *Service) missing(ctx context.Context) []string {
 	return out
 }
 
-// Recommend turns on the recommended protections that are off, and with restrict also limits internet access to the
-// ports allowed (the admin page and website by default). It goes on past a failure and returns the first one.
-func (s *Service) Recommend(ctx context.Context, restrict bool) error {
+// Recommend turns on the recommended protections that are off, and settles which ports the internet can reach
+// (the admin page and website by default). It goes on past a failure and returns the first one.
+func (s *Service) Recommend(ctx context.Context) error {
 	var first error
 	done := 0
 	for _, id := range s.missing(ctx) {
@@ -41,14 +40,8 @@ func (s *Service) Recommend(ctx context.Context, restrict bool) error {
 		}
 		done++
 	}
-	s.mu.Lock()
-	outside, open := s.st.Outside, slices.Clone(s.st.Open)
-	s.mu.Unlock()
-	if restrict && !outside {
-		if open == nil {
-			open = defaultOpen()
-		}
-		if err := s.saveOutside(ctx, true, open); err != nil {
+	if s.Ports() == nil {
+		if err := s.saveOutside(ctx, defaultOpen(), nil, nil); err != nil {
 			first = cmpErr(first, err)
 		} else {
 			done++

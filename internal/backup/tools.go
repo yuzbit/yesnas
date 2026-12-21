@@ -53,11 +53,11 @@ const hidden = ".partial-"
 // workName is the visible folder an unfinished backup is written in, i18n.DiskWorking and the job suffix:
 // people browsing the share see a backup is under way, and only when it is complete is it renamed to a version.
 // It is the same in every language, like the version names, so it never needs translating.
-func (j Job) workName() string { return i18n.DiskWorking + suffix(j.ID) }
+func (j Job) workName() string { return "Backing up" + suffix(j.ID) }
 
 // leftovers are folders an interrupted backup was written in by older versions: a hidden one, then one named after the task.
 func (j Job) leftovers(root string) []string {
-	out := []string{filepath.Join(root, hidden+j.ID)}
+	out := []string{filepath.Join(root, hidden+j.ID), filepath.Join(root, i18n.DiskWorking+suffix(j.ID))}
 	for _, p := range []string{"*" + i18n.DiskWorkingOld, "* (in progress)"} {
 		m, _ := filepath.Glob(filepath.Join(root, p+suffix(j.ID)))
 		out = append(out, m...)

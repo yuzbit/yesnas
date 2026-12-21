@@ -312,7 +312,7 @@ func TestSummary(t *testing.T) {
 
 // an unfinished backup is written in a visible folder; one left hidden by an older version is carried on there
 func TestWorkFolder(t *testing.T) {
-	if got := (Job{ID: "1", Name: "Photos"}).workName(); got != "备份中"+suffix("1") {
+	if got := (Job{ID: "1", Name: "Photos"}).workName(); got != "Backing up"+suffix("1") {
 		t.Errorf("%q", got)
 	}
 	a, b := t.TempDir(), t.TempDir()
@@ -324,6 +324,7 @@ func TestWorkFolder(t *testing.T) {
 	at := filepath.Join(b, "Backup", "Pool 1")
 	write(t, at+"/"+hidden+"1/x/old", "left over")
 	write(t, at+"/Photos（备份中）"+suffix("1")+"/x/old", "left over")
+	write(t, at+"/"+i18n.DiskWorking+suffix("1")+"/x/old", "left over")
 	var seen []string
 	r, err := s.copyTo(t.Context(), j, Dest{Vol: "b", Dir: "Backup"}, func(float64, int64) {
 		if seen == nil {
@@ -348,7 +349,7 @@ func TestWorkFolder(t *testing.T) {
 func TestItems(t *testing.T) {
 	places := []sharing.Volume{{Pool: "n", Path: "/mnt/net1", Name: "142: share"}}
 	got := items([]string{"/mnt/net1", "/mnt/net1/x", "/data/x", Sys}, nil, places)
-	want := map[string]string{"/mnt/net1": "142 share", "/mnt/net1/x": "x", "/data/x": "x 2", Sys: i18n.DiskSysBackup}
+	want := map[string]string{"/mnt/net1": "142 share", "/mnt/net1/x": "x", "/data/x": "x 2", Sys: "System settings"}
 	if !maps.Equal(got, want) {
 		t.Error(got)
 	}

@@ -24,7 +24,7 @@ function Search() {
     <svg viewBox="0 0 120 92" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="w-[118px] overflow-visible text-mute">
       <path d="M8 78V18a6 6 0 0 1 6-6h24a6 6 0 0 1 4.6 2.2L49 22h47a6 6 0 0 1 6 6v50a6 6 0 0 1-6 6H14a6 6 0 0 1-6-6z" />
       <path d="M8 36h94" opacity={0.6} />
-      <g className="seek text-accent" strokeWidth={3}>
+      <g className="look-around text-accent" strokeWidth={3}>
         <circle cx={80} cy={60} r={13} className="fill-canvas" />
         <path d="m90 70 11 11" />
       </g>

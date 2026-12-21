@@ -1,24 +1,27 @@
 import { useEffect, useState } from 'react'
 import { change, type Options, type Sharing } from '../../api/sharing'
-import { Checkbox } from '../../components/form'
 import { Dialog } from '../../components/overlay'
-import { DialogActions } from '../../components/ui'
+import { DialogRow } from '../../components/Settings'
+import { DialogActions, Toggle } from '../../components/ui'
 import { Setup } from './Setup'
 import { t } from '../../lib/i18n'
 
 export type ServiceId = 'smb' | 'nfs'
 
-/** Settings of one file service */
+/** One file service: on or off and its options, applied together with Save */
 export function ServiceDialog({ s, id, onClose }: { s: Sharing; id: ServiceId | null; onClose: () => void }) {
   const [shown, setShown] = useState<ServiceId>('smb')
   const [o, setO] = useState<Options>(s.options)
-  const [busy, setBusy] = useState(false)
+  const [on, setOn] = useState(false)
   useEffect(() => {
     if (!id) return
     setShown(id)
     setO(s.options)
+    setOn(s.service[id])
   }, [id])
   const smb = shown === 'smb'
+  const name = shown.toUpperCase()
+  const was = s.service[shown]
   const locked = !!(s.setup || s.update)
   const rows: { on: boolean; set: Partial<Options>; title: string; desc: string }[] = smb
     ? [
@@ -40,34 +43,37 @@ export function ServiceDialog({ s, id, onClose }: { s: Sharing; id: ServiceId | 
         { on: o.nfs4, set: { nfs4: !o.nfs4 }, title: t`NFS 4 only`, desc: t`Uses only port 2049. Older devices won't connect. The service restarts briefly when you save` },
         { on: o.async, set: { async: !o.async }, title: t`Faster writes`, desc: t`Confirms writes before they reach the drive. A sudden power loss may corrupt files written in the last few seconds` },
       ]
+  const moved = JSON.stringify(o) !== JSON.stringify(s.options)
+  const manual = smb && s.manual.length ? t`, including the manually configured ${s.manual.map((m) => m.name).join(t`, `)}` : ''
   const save = async () => {
-    setBusy(true)
-    const ok = await change('PUT', 'services', o, t`${shown.toUpperCase()} settings saved`)
-    setBusy(false)
+    let ok = !moved || (await change('PUT', 'services', o, t`${name} settings saved`))
+    if (ok && on !== was) ok = await change('POST', `services/${name}`, { on }, on ? t`${name} is turned on` : t`${name} is turned off`)
     if (ok) onClose()
   }
   return (
     <Dialog
       open={!!id}
       onClose={onClose}
-      title={t`${shown.toUpperCase()} settings`}
+      size="sm"
+      title={t`${name} settings`}
       footer={
-        <DialogActions onCancel={onClose} onClick={() => void save()} loading={busy} disabled={locked}>
+        <DialogActions onCancel={onClose} onClick={save} disabled={locked || (!moved && on === was)}>
           {t`Save`}
         </DialogActions>
       }
     >
-      <div className="space-y-6">
-        <Setup command={s.setup || s.update} />
-        <div className="space-y-4">
-          {rows.map((r) => (
-            <Checkbox key={r.title} checked={r.on} disabled={locked} onChange={() => setO({ ...o, ...r.set })}>
-              <span className="block">{r.title}</span>
-              <span className="mt-0.5 block text-xs leading-5 text-sub">{r.desc}</span>
-            </Checkbox>
-          ))}
-        </div>
+      <Setup command={s.setup || s.update} />
+      <div>
+        <DialogRow label={t`Turn on ${name}`}>
+          <Toggle on={on} label={t`${name} service`} onChange={setOn} disabled={locked} />
+        </DialogRow>
+        {rows.map((r) => (
+          <DialogRow key={r.title} label={r.title} desc={r.desc} off={!on || locked}>
+            <Toggle on={r.on} label={r.title} onChange={() => setO({ ...o, ...r.set })} disabled={!on || locked} />
+          </DialogRow>
+        ))}
       </div>
+      {!on && was && <p className="mt-3 text-xs leading-5 text-warn">{t`Devices using it will disconnect, and all ${name} shares will be unavailable${manual}.`}</p>}
     </Dialog>
   )
 }

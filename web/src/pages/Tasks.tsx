@@ -15,7 +15,7 @@ import { Icon } from '../components/Icon'
 import { ICON } from '../components/icons'
 import { Sheet } from '../components/overlay'
 import { pctText, TaskBar } from '../components/TaskBar'
-import { isLook, pausedText, TaskPause, TaskWhen } from '../components/TaskControls'
+import { isLook, pausedText, TaskDelete, TaskPause, TaskWhen } from '../components/TaskControls'
 import { Button, Callout, Dot, EmptyState, IconButton, KeyValues, PageHead } from '../components/ui'
 import { appById } from '../lib/apps'
 import { SystemTabs } from '../components/SystemTabs'
@@ -136,11 +136,18 @@ export function Tasks() {
     {
       key: 'act',
       header: '',
-      width: '24px',
+      width: '56px',
       align: 'right',
       cell: (t) => (
-        <span className="-mr-2 block size-8" onClick={(e) => e.stopPropagation()}>
-          {!edit ? null : t.state === 'run' ? <TaskPause task={t} /> : <IconButton size="sm" label={removeLabel(t.name)} d={ICON.close} onClick={() => removeTask(t.id)} />}
+        <span className="-mr-2 flex h-8 justify-end" onClick={(e) => e.stopPropagation()}>
+          {!edit ? null : t.state === 'run' ? (
+            <>
+              <TaskPause task={t} />
+              <TaskDelete task={t} />
+            </>
+          ) : (
+            <IconButton size="sm" label={removeLabel(t.name)} d={ICON.close} onClick={() => removeTask(t.id)} />
+          )}
         </span>
       ),
     },
@@ -320,6 +327,11 @@ function Going({ task: t }: { task: Task }) {
         <UploadActions id={t.ref} paused={!!t.paused} folder={!!t.folder} />
       ) : (
         !look && !t.can && <p className="mt-3 text-xs text-mute">{fixed(t)}</p>
+      )}
+      {!t.app && !(t.ref && !look) && t.del && (
+        <div className="mt-4 flex *:flex-1">
+          <TaskDelete task={t} button />
+        </div>
       )}
     </div>
   )

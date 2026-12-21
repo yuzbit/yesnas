@@ -94,6 +94,10 @@ func (w *Web) Serve(ctx context.Context, h http.Handler) error {
 		slog.Error("listen https", "port", w.cfg.HTTPS, "err", err)
 	}
 	w.mu.Unlock()
+	// the ports are known only now; whoever follows them (the firewall) catches up right away
+	if w.Changed != nil {
+		go w.Changed(ctx)
+	}
 	<-ctx.Done()
 	w.mu.Lock()
 	defer w.mu.Unlock()

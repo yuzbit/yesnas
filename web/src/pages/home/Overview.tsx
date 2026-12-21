@@ -11,6 +11,7 @@ import { cn } from '../../lib/cn'
 import { disk, dur } from '../../lib/format'
 import { useSelect, useStore } from '../../lib/store'
 import { locale, t } from '../../lib/i18n'
+import { useOwnSpace } from './ownSpace'
 
 function greeting() {
   const h = new Date().getHours()
@@ -55,10 +56,8 @@ export function Overview() {
   const bk = useStore(backups)
   const failed = bk.filter((b) => b.dests.some((d) => d.state === 'fail')).length
 
-  // Capacity counts only local storage; nearly-full and offline alerts include network storage
-  const local = vols?.filter((v) => !v.network) ?? []
-  const free = local.reduce((a, v) => a + v.free, 0)
-  const total = local.reduce((a, v) => a + v.total, 0)
+  // Capacity counts only this NAS's own storage; nearly-full and offline alerts include network storage
+  const { free, total } = useOwnSpace() ?? { free: 0, total: 0 }
   const full = vols?.filter((v) => usage(v) >= 0.9).sort((a, b) => usage(b) - usage(a)) ?? []
   const lost = vols?.filter((v) => !v.online) ?? []
   // Two of a kind are named; more are counted, naming the worst, so the line stays short however many there are

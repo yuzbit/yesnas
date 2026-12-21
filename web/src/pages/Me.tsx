@@ -8,7 +8,8 @@ import { AvatarDialog } from '../components/AvatarDialog'
 import { Icon } from '../components/Icon'
 import { ICON } from '../components/icons'
 import { PhotoSources } from '../components/PhotoSources'
-import { RowIndent, Section, SectionRow } from '../components/Sections'
+import { Menu } from '../components/overlay'
+import { RowIndent, RowLink, Section, SectionRow } from '../components/Sections'
 import { Button, EmptyState } from '../components/ui'
 import { cn } from '../lib/cn'
 import { attempt, request } from '../lib/http'
@@ -22,17 +23,6 @@ type Event = { id: number; t: number; level: string; source: string; kind?: stri
 /** What this user did, newest first; before is the id to continue after */
 const logs = (name: string, limit: number, before = 0) => request<{ list: Event[]; total: number }>(`/api/v1/events?actor=${encodeURIComponent(name)}&limit=${limit}&before=${before}`)
 
-const LOG_ICON: Record<string, string> = {
-  Accounts: ICON.login,
-  'Single sign-on': ICON.login,
-  Terminal: ICON.terminal,
-  Sharing: ICON.share,
-  Storage: ICON.disk,
-  Files: ICON.folder,
-  Upload: ICON.upload,
-  Containers: ICON.box,
-  System: ICON.gear,
-}
 /** The address goes in a column of its own, and the short word before it (from) is left out */
 const ADDRESS = / (?:\p{Ll}{2,4}|\p{Lo}) ([\d.]{7,15}|[\da-f]*:[\da-f:]+)(?= |$)/u
 
@@ -90,16 +80,30 @@ export function Me() {
         </div>
 
         <Section title={t`Account security`} desc={t`How you sign in`}>
-          <SectionRow icon={ICON.lock} title={t`Password@sign-in`} desc={t`Also used for SMB, WebDAV and SSH`}>
-            <Button onClick={() => setPassword(true)}>{t`Change`}</Button>
+          <SectionRow title={t`Password@sign-in`} desc={t`Also used for SMB, WebDAV and SSH`}>
+            <RowLink onClick={() => setPassword(true)}>{t`Change`}</RowLink>
           </SectionRow>
-          <SectionRow icon={ICON.shieldCheck} title={t`Two-factor authentication`} desc={user?.two ? t`On. Sign-in also needs a phone code` : t`Off@two-factor`}>
-            {user?.two && (
-              <Button variant="ghost" onClick={() => (setRebind(true), setTwo(true))}>
-                {t`Re-link`}
-              </Button>
+          <SectionRow title={t`Two-factor authentication`} desc={t`Sign-in needs a code from your phone`}>
+            {/* on: a menu to re-link or turn it off; off: straight to setting it up */}
+            {user?.two ? (
+              <Menu
+                label={t`Two-factor authentication`}
+                width={160}
+                items={[
+                  { label: t`Re-link`, icon: ICON.refresh, onSelect: () => (setRebind(true), setTwo(true)) },
+                  { label: t`Turn off`, icon: ICON.close, danger: true, onSelect: () => (setRebind(false), setTwo(true)) },
+                ]}
+                trigger={(p) => (
+                  <RowLink dot {...p}>
+                    {t`On@two-factor`}
+                  </RowLink>
+                )}
+              />
+            ) : (
+              <RowLink dot={false} onClick={() => (setRebind(false), setTwo(true))}>
+                {t`Off@two-factor`}
+              </RowLink>
             )}
-            <Button onClick={() => (setRebind(false), setTwo(true))}>{user?.two ? t`Turn off` : t`Turn on`}</Button>
           </SectionRow>
           <Passkeys />
         </Section>
@@ -116,7 +120,6 @@ export function Me() {
                 return (
                   <li key={e.id} className="flex min-h-13 items-center gap-4 border-b border-edge py-3 text-sm last:border-b-0">
                     <span className={cn('shrink-0 text-[13px] text-sub tabular-nums', day === daysOff(log![log!.length - 1].t) ? 'w-12' : 'w-20')}>{daysOff(e.t) === day ? hm(e.t) : mdhm(e.t)}</span>
-                    <Icon d={LOG_ICON[e.kind ?? ''] ?? ICON.info} size={17} stroke={1.6} className="shrink-0 text-sub" />
                     <span className="flex min-w-0 flex-1 gap-x-4 max-sm:flex-col">
                       <span title={e.msg} className={cn('min-w-0 truncate font-medium', at && 'sm:w-36 sm:shrink-0', e.level === 'error' && 'text-red-300', e.level === 'warn' && 'text-orange-300')}>
                         {at ? e.msg.replace(at[0], '') : e.msg}

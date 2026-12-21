@@ -24,6 +24,8 @@ type Gate struct {
 	hold  chan struct{} // non-nil while stopped, closed on resume
 	at    time.Time     // when it was paused
 	lost  time.Duration // total time paused, not counted when estimating remaining time
+	stop  func()        // ends the task when it is deleted while running; nil when it can't be
+	gone  bool          // deleted while running: it ends now and its record goes with it
 }
 
 // BeginGate is the same as BeginProgress, and can also be paused.
@@ -65,6 +67,18 @@ func (g *Gate) Sends() {
 	g.edit(func(*Task) { g.sends = true })
 }
 
+// OnStop lets the task be deleted while it runs: stop must make it end soon, and its record goes once it has.
+func (g *Gate) OnStop(stop func()) {
+	g.edit(func(t *Task) { g.stop, t.Del = stop, true })
+}
+
+// Gone means it was deleted while running and must end now.
+func (g *Gate) Gone() bool {
+	g.s.mu.Lock()
+	defer g.s.mu.Unlock()
+	return g.gone
+}
+
 // Paused means it must stop now.
 func (g *Gate) Paused() bool {
 	g.s.mu.Lock()
@@ -89,7 +103,12 @@ func (g *Gate) Wait(ctx context.Context) bool {
 }
 
 // why is the reason it is stopped now; empty means not stopped. All of the following need the lock first.
-func (g *Gate) why() string { return Hold(g.off, g.when, host.Zone(), time.Now(), g.s.load.idle) }
+func (g *Gate) why() string {
+	if g.gone {
+		return ""
+	}
+	return Hold(g.off, g.when, host.Zone(), time.Now(), g.s.load.idle)
+}
 
 func (g *Gate) apply(t *Task) {
 	why := g.why()
@@ -103,6 +122,32 @@ func (g *Gate) apply(t *Task) {
 		g.lost += time.Since(g.at)
 	}
 	t.Paused, t.Wait, t.Off, t.When = why != "", why, g.off, g.when
+}
+
+// kill ends a running task that can be deleted; false when no such task is running.
+func (s *Service) kill(id int64) (bool, error) {
+	s.mu.Lock()
+	i := slices.IndexFunc(s.list, func(t Task) bool { return t.ID == id && t.State == Run })
+	if i < 0 {
+		s.mu.Unlock()
+		return false, nil
+	}
+	t := &s.list[i]
+	g := t.gate
+	if g == nil || g.stop == nil {
+		s.mu.Unlock()
+		return true, errors.New("This task can't be deleted while it runs")
+	}
+	if !g.gone {
+		g.gone = true
+		g.apply(t) // a paused task wakes up, sees it is gone and ends
+		s.publish()
+		s.rec.Record(events.Info, t.Source, "Deleted "+t.Name)
+	}
+	stop := g.stop
+	s.mu.Unlock()
+	stop()
+	return true, nil
 }
 
 // change is what is changed on the web page: pause or resume, and when to run.

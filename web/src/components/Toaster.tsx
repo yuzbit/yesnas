@@ -24,6 +24,8 @@ export function Toaster() {
           <div
             key={item.id}
             role={item.tone === 'bad' ? 'alert' : 'status'}
+            onMouseEnter={() => toast.hold(item.id)}
+            onMouseLeave={() => toast.resume(item.id)}
             className={cn('panel pointer-events-auto relative overflow-hidden', item.leaving ? 'animate-toast-out' : 'animate-toast-in')}
           >
             <div className="flex items-start gap-3 py-3.5 pr-3 pl-4">
@@ -31,16 +33,16 @@ export function Toaster() {
                 d={item.progress != null ? ICON.refresh : tone.icon}
                 size={18}
                 stroke={1.8}
-                className={cn('mt-px shrink-0', item.progress != null ? 'animate-spin text-accent [animation-duration:1.4s]' : tone.color)}
+                className={cn('mt-[5px] shrink-0', item.progress != null ? 'animate-spin text-accent [animation-duration:1.4s]' : tone.color)}
               />
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium">{item.title}</div>
+                <div className="text-sm leading-7 font-medium">{item.title}</div>
                 {item.desc && (
-                  <div className="mt-0.5 text-[13px] leading-5 text-sub">
+                  <div className="-mt-0.5 text-[13px] leading-5 text-sub">
                     <Tidy text={item.desc} />
                   </div>
                 )}
-                {item.progress != null && (
+                {item.progress != null && item.progress >= 0 && (
                   <div className="mt-2.5 flex items-center gap-3">
                     <div className="h-1 flex-1 overflow-hidden rounded-sm bg-track">
                       <div className="h-full rounded-sm bg-accent transition-[width] duration-300" style={{ width: `${item.progress}%` }} />

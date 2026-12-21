@@ -11,7 +11,7 @@ import { toast } from '../lib/toast'
 import { Field, Input } from './form'
 import { ICON } from './icons'
 import { Dialog } from './overlay'
-import { SectionRow } from './Sections'
+import { SectionRow, RowLink } from './Sections'
 import { Button, DialogActions } from './ui'
 import { ago, ymd } from '../lib/format'
 import { t } from '../lib/i18n'
@@ -235,18 +235,14 @@ export function Passkeys() {
     void load()
   }
   const here = passkeyHere()
-  const about = here ? t`Sign in with Face ID, a fingerprint or the device passcode, without a password` : t`To add one, open YesNAS through its domain over HTTPS`
+  const about = here ? t`Sign in with Face ID, a fingerprint or the device passcode, without a password` : t`Open YesNAS through its domain over HTTPS to set this up`
   return (
     <div>
-      <SectionRow last icon={ICON.key} title={t`Passkeys`} desc={list?.length ? `${t`${list.length} added`} · ${about}` : about}>
-        {here && (
-          <Button size="sm" onClick={() => (setAdding((n) => n + 1), setShown(true))}>
-            {t`Add`}
-          </Button>
-        )}
+      <SectionRow last title={t`Passkeys`} desc={list?.length ? `${t`${list.length} added`} · ${about}` : about}>
+        {here ? <RowLink onClick={() => (setAdding((n) => n + 1), setShown(true))}>{t`Add`}</RowLink> : <span className="text-sm text-sub">{t`Not available@passkey`}</span>}
       </SectionRow>
       {!!list?.length && (
-        <ul className="mb-3 ml-[35px]">
+        <ul className="mb-3">
           {list.map((k) => (
             <li key={k.id} className="flex items-center justify-between gap-4 border-t border-edge py-2 first:border-t-0">
               <div className="min-w-0">

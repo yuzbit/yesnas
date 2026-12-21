@@ -4,14 +4,14 @@ import { cpuTemp, disks, heat, HEAT, host, metrics } from '../../../api/live'
 import { remote } from '../../../api/remote'
 import { driveJob, rebootNow, runMode, setupInfo, toDrive, type Mode, type RunMode, type SetupInfo, type SetupJob } from '../../../api/setup'
 import { sharing } from '../../../api/sharing'
-import { power, saveSystem } from '../../../api/system'
+import { power, saveSystem, useSticks } from '../../../api/system'
 import { Icon } from '../../../components/Icon'
 import { ICON } from '../../../components/icons'
-import { SettingRow, SettingsPanel } from '../../../components/Settings'
-import { Checkbox, Field, Segmented, Select } from '../../../components/form'
+import { DialogRow, NavRow, SettingRow, SettingsPanel } from '../../../components/Settings'
+import { Checkbox, Field, Input, Segmented, Select } from '../../../components/form'
 import { Dialog } from '../../../components/overlay'
 import { Button, Callout, DialogActions, IconButton, Toggle } from '../../../components/ui'
-import { confirm, prompt } from '../../../lib/confirm'
+import { confirm } from '../../../lib/confirm'
 import { attempt, request } from '../../../lib/http'
 import { copyText } from '../../../lib/copy'
 import { toast } from '../../../lib/toast'
@@ -107,21 +107,7 @@ export function General({ s }: Props) {
   const now = new Date()
   const time = new Intl.DateTimeFormat(locale, { timeZone: s.timezone || 'UTC', dateStyle: 'medium', timeStyle: 'short' }).format(now)
 
-  const setServer = async () => {
-    const v = await prompt({
-      title: t`Time server`,
-      label: t`Address`,
-      value: s.ntpServer,
-      placeholder: 'ntp.aliyun.com',
-      confirmText: t`Save`,
-      validate: (x) => (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(x.trim()) ? '' : t`Enter a domain, like ntp.aliyun.com`),
-    })
-    if (v && v.trim() !== s.ntpServer) void saveSystem('ntp-server', { value: v.trim() }, t`Time server changed`)
-  }
-  const resetServer = async () => {
-    if (await confirm({ title: t`Reset time server to default?`, desc: t`Uses Ubuntu's built-in time servers.`, confirmText: t`Reset@default` }))
-      void saveSystem('ntp-server', { value: '' }, t`Time server reset to default`)
-  }
+  const [ntp, setNtp] = useState(false)
 
   const panel = (
     <>
@@ -213,22 +199,14 @@ export function General({ s }: Props) {
             className="w-56"
           />
         </SettingRow>
-        <SettingRow
+        <NavRow
           title={t`Set time automatically`}
-          desc={!s.ntp ? t`Off. The clock may drift over time` : [s.ntpAt ? t`Last synced ${ago(s.ntpAt)}` : t`Syncing`, s.ntpServer || t`System default server`].join(' · ')}
-        >
-          {s.ntp && s.ntpServer && (
-            <Button size="sm" variant="ghost" onClick={() => void resetServer()}>
-              {t`Reset to default`}
-            </Button>
-          )}
-          {s.ntp && (
-            <Button size="sm" onClick={() => void setServer()}>
-              {t`Change server`}
-            </Button>
-          )}
-          <Toggle on={s.ntp} label={t`Set time automatically`} onChange={(ntp) => void saveSystem('ntp', { on: ntp }, ntp ? t`Automatic time turned on` : t`Automatic time turned off`, { ntp })} />
-        </SettingRow>
+          desc={s.ntp ? [s.ntpAt ? t`Last synced ${ago(s.ntpAt)}` : t`Syncing`, s.ntpServer || t`System default server`].join(' · ') : t`Off. The clock may drift over time`}
+          dot={s.ntp ? 'ok' : 'mute'}
+          value={s.ntp ? t`Enabled@status` : t`Not enabled`}
+          onClick={() => setNtp(true)}
+        />
+        <NtpDialog s={s} open={ntp} onClose={() => setNtp(false)} />
       </SettingsPanel>
       <LogKeep />
     </>
@@ -258,15 +236,15 @@ function RunModeRow() {
   }, [])
   if (!m?.now) return null
   return (
-    <SettingRow title={t`Run mode@system`} desc={MODE_DESC[m.now]}>
-      <span className="text-[13px] text-sub">{kept && m.now !== 'disk' ? t`${MODE_NAME[m.now]} · saved on ${kept.name}` : MODE_NAME[m.now]}</span>
-      {m.now !== 'disk' && (
-        <Button size="sm" onClick={() => setInstall(true)}>
-          {t`Install to internal drive…`}
-        </Button>
-      )}
+    <>
+      <NavRow
+        title={t`Run mode@system`}
+        desc={MODE_DESC[m.now]}
+        value={kept && m.now !== 'disk' ? t`${MODE_NAME[m.now]} · saved on ${kept.name}` : MODE_NAME[m.now]}
+        onClick={m.now !== 'disk' ? () => setInstall(true) : undefined}
+      />
       {install && <InstallDrive kept={m.kept} onClose={() => setInstall(false)} />}
-    </SettingRow>
+    </>
   )
 }
 
@@ -324,6 +302,7 @@ function InstallDrive({ kept, onClose }: { kept: boolean; onClose: () => void })
       <Dialog
         open
         onClose={onClose}
+        size="sm"
         title={t`Installed on the internal drive`}
         desc={t`Restart, then unplug the USB stick. YesNAS will start from the drive.`}
         footer={
@@ -340,6 +319,7 @@ function InstallDrive({ kept, onClose }: { kept: boolean; onClose: () => void })
     <Dialog
       open
       onClose={running ? () => {} : onClose}
+      size="sm"
       title={t`Install to internal drive`}
       desc={
         kept
@@ -402,6 +382,48 @@ function InstallDrive({ kept, onClose }: { kept: boolean; onClose: () => void })
         </div>
       )}
       {failed && <p className="mt-4 text-[13px] text-red-300">{failed}</p>}
+    </Dialog>
+  )
+}
+
+/** Automatic time: on or off and which server, saved together */
+function NtpDialog({ s, open, onClose }: Props & { open: boolean; onClose: () => void }) {
+  const [on, setOn] = useState(false)
+  const [server, setServer] = useState('')
+  const [last, setLast] = useState(false)
+  if (open !== last) {
+    setLast(open)
+    if (open) (setOn(s.ntp), setServer(s.ntpServer))
+  }
+  const v = server.trim()
+  const err = on && v && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(v) ? t`Enter a domain, like ntp.aliyun.com` : ''
+  const same = on === s.ntp && (!on || v === s.ntpServer)
+  const save = async () => {
+    let ok = on === s.ntp || (await saveSystem('ntp', { on }, on ? t`Automatic time turned on` : t`Automatic time turned off`, { ntp: on }))
+    if (ok && on && v !== s.ntpServer) ok = await saveSystem('ntp-server', { value: v }, v ? t`Time server changed` : t`Time server reset to default`)
+    if (ok) onClose()
+  }
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="sm"
+      title={t`Set time automatically`}
+      footer={
+        <DialogActions onCancel={onClose} disabled={!!err || same} onClick={save}>
+          {t`Save`}
+        </DialogActions>
+      }
+    >
+      <div>
+        <DialogRow label={t`Set time automatically`}>
+          <Toggle on={on} label={t`Set time automatically`} onChange={setOn} />
+        </DialogRow>
+        <DialogRow label={t`Time server`} error={err} off={!on}>
+          <Input value={server} onChange={(e) => setServer(e.target.value)} placeholder={t`System default`} aria-label={t`Time server`} className="w-44 font-mono" invalid={!!err} spellCheck={false} />
+        </DialogRow>
+      </div>
+      <p className="mt-3 text-xs leading-5 text-sub">{on ? t`Leave blank to use Ubuntu's built-in time servers.` : t`Off. The clock may drift over time`}</p>
     </Dialog>
   )
 }
@@ -585,9 +607,16 @@ function Processes() {
 /** On a computer, placed under the secondary menu: uptime and power actions; the phone's list page already has these */
 /** Restart and shut down, at the right of the page title */
 export function PowerButtons() {
-  if (!useEdit()) return null
+  const edit = useEdit()
+  const sticks = useSticks()
+  if (!edit) return null
   return (
     <>
+      {sticks.map((s) => (
+        <Button key={s.disk} size="sm" icon={ICON.refresh} onClick={() => void power('reboot', s)}>
+          {sticks.length > 1 ? t`Restart from ${s.name || s.disk}` : t`Restart from USB drive`}
+        </Button>
+      ))}
       <Button size="sm" icon={ICON.refresh} onClick={() => void power('reboot')}>
         {t`Restart`}
       </Button>

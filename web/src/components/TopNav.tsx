@@ -3,7 +3,8 @@ import { Tidy } from '../api/place'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { account, signOut } from '../api/auth'
 import { home } from '../api/files'
-import { host } from '../api/live'
+import { host, tasks } from '../api/live'
+import type { Task } from '../api/types'
 import { uploading } from '../api/upload'
 import { aboutText, isRunning, useRunning, useTasks } from '../api/tasks'
 import { appById, type AppId } from '../lib/apps'
@@ -11,7 +12,7 @@ import { cn } from '../lib/cn'
 import { confirm } from '../lib/confirm'
 import { openPalette } from '../lib/palette'
 import { navigate, useQueryParam, type Route } from '../lib/router'
-import { useStore } from '../lib/store'
+import { useSelect, useStore } from '../lib/store'
 import { appHref, webApps } from '../api/webapps'
 import { toast } from '../lib/toast'
 import { Avatar } from './Avatar'
@@ -22,7 +23,7 @@ import { Popover, SideMenu } from './overlay'
 import { FROSTED, PanelHead, Rule } from './PanelHead'
 import { PrefRows } from './Prefs'
 import { pctText, TaskBar } from './TaskBar'
-import { pausedText, TaskPause } from './TaskControls'
+import { pausedText, TaskDelete, TaskPause } from './TaskControls'
 import { UsageChip } from './UsageChip'
 import { t } from '../lib/i18n'
 import { useOnline } from '../lib/report'
@@ -306,7 +307,63 @@ function AccountMenu({ me, avatar, onFeedback }: { me: string; avatar?: string; 
 // a ticked box above an empty one, each with its line
 const CHECK = 'M3.5 7l1.8 1.8L9 5.2M4 14.5h4.5V19H4zM12.5 7h8M12.5 16.8h8'
 /** What a task is about, by where it comes from */
-const TASK_ICON: Record<string, string> = { Files: ICON.folder, Upload: ICON.upload, 'Smart recognition': ICON.image, Containers: ICON.box, Storage: ICON.disk, Backup: ICON.clock }
+const TASK_ICON: Record<string, string> = {
+  Files: ICON.folder,
+  Upload: ICON.upload,
+  'Smart recognition': ICON.image,
+  Containers: ICON.box,
+  Storage: ICON.disk,
+  Backup: ICON.clock,
+  Downloads: ICON.download,
+}
+
+/** Where the last click or tap was, so a task it started can fly from there to the Background tasks icon */
+let tap = { x: 0, y: 0, at: 0 }
+if (typeof document !== 'undefined')
+  document.addEventListener('pointerdown', (e) => void (tap = { x: e.clientX, y: e.clientY, at: Date.now() }), { capture: true, passive: true })
+
+/** A dot flies from the last click to the icon along a slight curve, above any open dialog; false when it can't */
+function fly(to: HTMLElement, done: () => void) {
+  const end = to.getBoundingClientRect()
+  if (Date.now() - tap.at > 5000 || !end.width || matchMedia('(prefers-reduced-motion: reduce)').matches) return false
+  const dot = document.createElement('div')
+  dot.setAttribute('aria-hidden', 'true')
+  dot.className = 'pointer-events-none fixed top-0 left-0 z-[1000] -mt-1.5 -ml-1.5 size-3 rounded-full bg-accent shadow-md shadow-black/25'
+  document.body.append(dot)
+  const [x0, y0, x1, y1] = [tap.x, tap.y, end.left + end.width / 2, end.top + end.height / 2]
+  const at = (x: number, y: number, s: number) => `translate(${x}px, ${y}px) scale(${s})`
+  dot
+    .animate(
+      [
+        { transform: at(x0, y0, 1), opacity: 1 },
+        { transform: at(x0 + (x1 - x0) * 0.35, y0 + (y1 - y0) * 0.75, 0.9), opacity: 1, offset: 0.5 },
+        { transform: at(x1, y1, 0.5), opacity: 0.7 },
+      ],
+      { duration: 650, easing: 'cubic-bezier(0.45, 0, 0.6, 1)' },
+    )
+    .finished.then(done, done)
+    .finally(() => dot.remove())
+  return true
+}
+
+/** Where a task comes from, shown with its full name when pointed at */
+const TASK_FROM: Record<string, string> = {
+  Files: t`Files`,
+  Upload: t`Files`,
+  'Smart recognition': t`Smart recognition@task`,
+  Containers: t`Apps`,
+  Storage: t`Storage`,
+  Backup: t`Backup`,
+  Downloads: t`Downloads`,
+}
+
+/** The running tasks' ids, as one string so the icon re-renders only when the set changes; null until they have arrived */
+const runningIds = (l: Task[] | null) =>
+  l &&
+  l
+    .filter(isRunning)
+    .map((x) => x.id)
+    .join(' ')
 
 /** Background tasks: an icon with the number running + popover list */
 function TaskChip() {
@@ -315,6 +372,20 @@ function TaskChip() {
   // the badge only needs the count; subscribe to the progress list only when it is open
   const going = useRunning()
   const can = useCan()
+  // a task that just started (an install, a delete…) flies in from where it was clicked, then the badge pops;
+  // not the ones already there when the page loads, and not one resumed from a pause
+  const ids = useSelect(tasks, runningIds)
+  const seen = useRef<Set<string> | null>(null)
+  const [bump, setBump] = useState(0)
+  useEffect(() => {
+    if (ids === null) return
+    const now = new Set(ids.split(' ').filter(Boolean))
+    if (seen.current && [...now].some((id) => !seen.current!.has(id))) {
+      const pop = () => setBump((b) => b + 1)
+      if (!anchor.current || !fly(anchor.current, pop)) pop()
+    }
+    seen.current = new Set([...(seen.current ?? []), ...now])
+  }, [ids])
   return (
     <>
       <button
@@ -326,7 +397,14 @@ function TaskChip() {
         className={cn('relative flex size-8 shrink-0 items-center justify-center rounded-md text-nav-sub transition-colors hover:bg-nav-chip hover:text-nav-fg max-md:size-9 max-md:rounded-[10px] max-md:bg-card max-md:text-nav-fg', open && 'bg-nav-chip text-nav-fg', !going && 'max-md:hidden')}
       >
         <Icon d={CHECK} size={18} stroke={1.6} className="max-md:size-[19px]" />
-        {going > 0 && <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 font-mono text-[10px] leading-none text-white">{going}</span>}
+        {going > 0 && (
+          <span
+            key={bump}
+            className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 animate-[badge-pop_0.45s_var(--ease-soft)] items-center justify-center rounded-full bg-accent px-1 font-mono text-[10px] leading-none text-white"
+          >
+            {going}
+          </span>
+        )}
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} width={340} grow className={FROSTED}>
         <PanelHead title={t`Background tasks`} href={can('system') ? '#/tasks' : undefined} label={t`View all`} onClose={() => setOpen(false)} />
@@ -350,13 +428,14 @@ function TaskRows() {
     return (
       <Fragment key={task.id}>
       {i > 0 && <Rule />}
-      <div className="flex gap-3 px-4 py-3">
+      <div className="flex gap-3 px-4 py-3" title={[TASK_FROM[task.source], task.name].filter(Boolean).join(' · ')}>
         <Icon d={task.ref === 'faces' ? ICON.user : (TASK_ICON[task.source] ?? ICON.gear)} size={19} stroke={1.5} className="mt-1.5 shrink-0 text-sub" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-3">
-                <span className="truncate text-[13px]">{task.name}</span>
+                {/* clipped with line-clamp, not truncate: Safari adds its own tooltip to text cut by text-overflow, next to the row tooltip */}
+                <span className="line-clamp-1 text-[13px] wrap-anywhere">{task.name}</span>
                 <span className="shrink-0 font-mono text-xs text-sub tabular-nums">{pctText(task)}</span>
               </div>
               <div className="flex justify-between gap-3 text-[11px] text-mute tabular-nums">
@@ -366,7 +445,14 @@ function TaskRows() {
                 <span className="shrink-0">{left}</span>
               </div>
             </div>
-            <span className="-mr-2 empty:hidden">{(can('system') || task.app || up[task.ref ?? '']) && <TaskPause task={task} />}</span>
+            <span className="-mr-2 flex empty:hidden">
+              {(can('system') || task.app || up[task.ref ?? '']) && (
+                <>
+                  <TaskPause task={task} />
+                  <TaskDelete task={task} />
+                </>
+              )}
+            </span>
           </div>
           <TaskBar task={task} className="mt-2" />
         </div>

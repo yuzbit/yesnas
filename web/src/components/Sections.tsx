@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
+import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { cn } from '../lib/cn'
 import { Icon } from './Icon'
+import { ICON } from './icons'
 
 /** Part of a settings page without cards: what it is about on the left, its rows on the right; on phones the rows go below */
 export function Section({ title, desc, children }: { title: string; desc?: ReactNode; children: ReactNode }) {
@@ -16,10 +17,10 @@ export function Section({ title, desc, children }: { title: string; desc?: React
 }
 
 /** A row with an icon in front; children go on the right, and below goes under the text */
-export function SectionRow({ icon, title, desc, below, children, last }: { icon: string; title: ReactNode; desc?: ReactNode; below?: ReactNode; children?: ReactNode; last?: boolean }) {
+export function SectionRow({ icon, title, desc, below, children, last }: { icon?: string; title: ReactNode; desc?: ReactNode; below?: ReactNode; children?: ReactNode; last?: boolean }) {
   return (
     <div className={cn('flex items-center gap-x-4 border-b border-edge py-4', last && 'border-b-0')}>
-      <Icon d={icon} size={19} stroke={1.6} className="shrink-0 text-sub" />
+      {icon && <Icon d={icon} size={19} stroke={1.6} className="shrink-0 text-sub" />}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <div className="min-w-0 flex-1 basis-40">
@@ -31,6 +32,17 @@ export function SectionRow({ icon, title, desc, below, children, last }: { icon:
         {below}
       </div>
     </div>
+  )
+}
+
+/** What a row leads to, as quiet text with a chevron; dot shows a state in front (green on, gray off) */
+export function RowLink({ dot, children, ...rest }: { dot?: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button type="button" {...rest} className="inline-flex items-center gap-1.5 text-sm font-medium transition-colors hover:text-accent disabled:opacity-50">
+      {dot !== undefined && <span className={cn('mr-1 size-2 rounded-full', dot ? 'bg-ok' : 'bg-mute')} />}
+      {children}
+      <Icon d={ICON.chevronRight} size={14} stroke={2} className="text-sub" />
+    </button>
   )
 }
 

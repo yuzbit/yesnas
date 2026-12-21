@@ -4,13 +4,16 @@ import { engine, space } from '../api/docker'
 import { containers, containerUsage, disks, events, host, metrics, tasks, volumes } from '../api/live'
 import { netMounts } from '../api/mounts'
 import { sharing } from '../api/sharing'
+import { space as scan } from '../api/space'
+import { kinds } from '../api/usage'
+import { webApps } from '../api/webapps'
 import type { Store } from './store'
 
 /**
  * On opening a page, first show the last content, then replace it in place with the server's latest state: no staring at a blank page, and cards don't jump when data arrives late.
  * Works in new tabs and after reopening the browser; not kept after sign-out, too-old ones aren't used. The data format may change after a system update, so a changed file name means the old one isn't used.
  */
-const STORES = { account, backups, engine, space, containers, containerUsage, disks, events, host, live: metrics.live, tasks, volumes, netMounts, sharing } as Record<string, Store<unknown>>
+const STORES = { account, backups, engine, space, containers, containerUsage, disks, events, host, live: metrics.live, tasks, volumes, netMounts, sharing, scan, kinds, webApps } as Record<string, Store<unknown>>
 const KEY = 'nas.snapshot'
 const VERSION = import.meta.url
 /** Older than this isn't brought out, so a long-outdated state isn't shown first */

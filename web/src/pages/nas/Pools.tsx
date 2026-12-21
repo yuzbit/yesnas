@@ -1,21 +1,20 @@
 import { useEdit } from '../../api/access'
-import { useState } from 'react'
-import { byKind, useUsage } from '../../api/usage'
+import { useState, type ReactNode } from 'react'
+import { useSpace } from '../../api/space'
+import { addParts, useKinds, type Part } from '../../api/usage'
 import { volumes } from '../../api/live'
-import { Amount } from '../../components/Amount'
 import { loadMounts, NET_KINDS, netMounts, type NetMount } from '../../api/mounts'
 import { poolBusy } from '../../api/pools'
 import type { Layout, Pool, Volume } from '../../api/types'
 import { Icon } from '../../components/Icon'
 import { ICON } from '../../components/icons'
 import { Menu, useContextMenu, type MenuItem } from '../../components/overlay'
-import { Stats } from '../../components/Stats'
 import { Badge, Button, Dot } from '../../components/ui'
 import { usePoll } from '../../lib/hooks'
 import { cn } from '../../lib/cn'
 import { t } from '../../lib/i18n'
 import { copyText } from '../../lib/copy'
-import { disk as size, diskUsed } from '../../lib/format'
+import { bytes, disk as size } from '../../lib/format'
 import { navigate } from '../../lib/router'
 import { useStore } from '../../lib/store'
 import { AddMountDialog } from './AddMountDialog'
@@ -25,8 +24,17 @@ import { NetPage } from './NetPage'
 import { PickDiskDialog } from './PickDiskDialog'
 import { poolItems, ready } from './poolActions'
 import { PoolPage } from './PoolPage'
-import { barTone, isFull, poolInfo, TONE_TEXT, type DiskPick } from './poolUtils'
-import { CARD_NUM, StorageCard, UsageBar } from './StorageCard'
+import { bySize, capacity, localPools, onUsb, partLink, poolParts, share, spaceLink } from './localPools'
+import { barTone, fsName, isFull, poolInfo, TONE_TEXT, type DiskPick } from './poolUtils'
+import { UsageBar } from './UsageBar'
+
+/** The three largest parts, with everything else as one; the details page has them all */
+function largest(parts: Part[]): Part[] {
+  const all = bySize(parts)
+  if (all.length <= 4) return all
+  const rest = all.slice(3)
+  return [...all.slice(0, 3), { id: 'rest', label: t`${rest.length} more types`, n: rest.reduce((a, x) => a + x.n, 0), cls: 'bg-rest', hex: 'var(--color-rest)' }]
+}
 
 /** When page is given a storage pool id, the whole page shows that storage pool */
 export function Pools({ layout, page }: { layout: Layout; page?: string }) {
@@ -37,23 +45,19 @@ export function Pools({ layout, page }: { layout: Layout; page?: string }) {
   // Not mounted here (such as written into the system by hand): display only
   const net = useStore(volumes)?.filter((v) => v.network && !mounts.some((m) => m.mount === v.id)) ?? []
   const busy = useStore(poolBusy)
-  const kinds = useUsage()
+  const kinds = useKinds()
+  const { report } = useSpace()
   const [creating, setCreating] = useState(false)
   const [picking, setPicking] = useState<DiskPick>(null)
-  const { show, menu } = useContextMenu()
   const edit = useEdit()
 
   const doing = (p: Pool) => p.doing || busy[p.id]
   const opened = pools.find((p) => p.id === page)
-  const mounted = pools.filter((p) => p.mount)
-  const sum = (k: 'size' | 'used' | 'free') => mounted.reduce((a, p) => a + p[k], 0)
   const hurt = pools.filter((p) => p.degraded).length
   const off = pools.filter((p) => !p.mount && !doing(p)).length
   const weak = disks.filter((d) => d.smart?.warn).length
-  const known = disks.every((d) => d.smart)
   const itemsOf = (p: Pool): MenuItem[] => [...poolItems(p, !!(p.doing || busy[p.id]), setPicking)]
   const netItems = (v: Volume): MenuItem[] => [{ label: t`Copy mount path`, icon: ICON.copy, onSelect: () => copyText(v.id, t`Path copied`) }]
-  const pct = sum('used') + sum('free') ? Math.round((sum('used') / (sum('used') + sum('free'))) * 100) : 0
 
   const dialogs = (
     <>
@@ -80,194 +84,239 @@ export function Pools({ layout, page }: { layout: Layout; page?: string }) {
       </>
     )
 
-  const onUsb = (p: Pool) => p.disks.some((id) => disks.find((d) => d.id === id)?.kind === 'USB')
-  const local = pools.filter((p) => !onUsb(p))
-  const usb = pools.filter(onUsb)
-  const poolCard = (p: Pool) => {
-    const { health, segs } = poolInfo(
+  const local = localPools(layout)
+  const usb = pools.filter((p) => onUsb(p, disks))
+  const cap = capacity(local)
+  const each = local.map((p) => poolParts(p, kinds, report?.roots))
+  const parts = largest(addParts(each))
+  const open = (p: Pool) => look(p.id)
+  const trouble = [hurt && t`${hurt} pools degraded`, off && t`${off} not mounted`, weak && t`${weak} drives need attention`].filter(Boolean).join(t`, @clause`)
+
+  const poolRow = (p: Pool): Row => {
+    const { health } = poolInfo(
       p,
       disks.filter((d) => p.disks.includes(d.id)),
       p.doing || busy[p.id],
     )
-    return (
-      <StorageCard
-        key={p.id}
-        name={p.name}
-        onOpen={() => navigate(`#/nas?tab=pools&pool=${encodeURIComponent(p.id)}`)}
-        items={itemsOf(p)}
-        onMenu={show}
-        dot={<Dot tone={health.tone} />}
-        title={
-          <>
-            {p.enc && <Icon d={ICON.lock} size={12} stroke={1.9} className="shrink-0 text-mute" />}
-            {p.kept && <Badge>{t`System`}</Badge>}
-          </>
-        }
-        // Only a green dot when normal; the reason is written only when abnormal
-        note={health.tone === 'ok' ? <span className="sr-only">{health.text}</span> : <span className={TONE_TEXT[health.tone]}>{health.text}</span>}
-        value={
-          <>
-            <span className={cn(CARD_NUM, !p.mount ? 'text-sub' : isFull(p.used, p.used + p.free) ? 'text-orange-300' : 'text-ink')}>
-              <Amount text={p.mount ? diskUsed(p.used) : size(p.size)} />
-            </span>
-            {p.mount && t`Used`}
-          </>
-        }
-        aside={p.mount ? t`${size(p.free)} free` : t(p.level)}
-        bar={<UsageBar segs={byKind(kinds?.[p.mount], p.used, p.system) ?? segs} cap={p.used + p.free} />}
-      />
-    )
+    return {
+      id: p.id,
+      name: p.name,
+      tone: health.tone,
+      status: health.text,
+      // Only a green dot when normal; the reason is written only when abnormal
+      note: health.tone === 'ok' ? undefined : <span className={TONE_TEXT[health.tone]}>{health.text}</span>,
+      badge: (
+        <>
+          {p.enc && <Icon d={ICON.lock} size={12} stroke={1.9} className="shrink-0 text-mute" />}
+          {p.kept && <Badge>{t`System`}</Badge>}
+        </>
+      ),
+      type: fsName(p),
+      used: p.mount ? p.used : null,
+      total: p.mount ? p.used + p.free : p.size,
+      items: itemsOf(p),
+      open: () => open(p),
+    }
   }
+  const netRows: Row[] = [
+    ...mounts.map((m): Row => {
+      const st = netStatus(m)
+      const known = m.status === 'on' && m.total > 0
+      return {
+        id: m.id,
+        name: m.name,
+        tone: st.tone,
+        status: st.text,
+        note: m.status === 'on' ? undefined : <span className={m.status === 'error' ? 'text-red-300' : undefined}>{st.text}</span>,
+        type: NET_KINDS[m.kind].name,
+        used: known ? m.used : null,
+        total: known ? m.total : null,
+        unit: m.kind,
+        items: mountItems(m, () => setMounting(m)),
+        open: () => look(m.id),
+      }
+    }),
+    ...net.map((v): Row => ({
+      id: v.id,
+      name: v.name,
+      tone: v.online ? 'ok' : 'bad',
+      status: v.online ? t`Connected` : t`Offline`,
+      note: v.online ? undefined : <span className="text-red-300">{t`Offline`}</span>,
+      type: netKind(v),
+      used: v.online ? v.used : null,
+      total: v.online ? v.used + v.free : null,
+      items: netItems(v),
+      open: () => look(v.id),
+    })),
+  ]
 
   return (
     <div className="space-y-8">
-      <div className="md:hidden">
-        <div className="text-[52px] leading-none font-light tracking-tight tabular-nums">
-          <Amount text={size(sum('free'))} />
+      <section className="card card-pad">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-[13px] text-sub">{t`Local storage`}</h2>
+          <a href={spaceLink('space')} className="-mr-1 inline-flex items-center gap-0.5 text-[13px] text-sub transition-colors hover:text-ink">
+            {t`Details`}
+            <Icon d={ICON.chevronRight} size={14} stroke={1.8} />
+          </a>
         </div>
-        <p className="mt-2.5 text-[15px] text-sub tabular-nums">{t`free · ${size(sum('size'))} total, ${pct}% used`}</p>
-        {!!(hurt || off || weak) && (
-          <p className="mt-1 text-[15px] text-orange-300">
-            {[hurt && t`${hurt} pools degraded`, off && t`${off} not mounted`, weak && t`${weak} drives need attention`].filter(Boolean).join(t`, @clause`)}
+        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+          <p className="text-[28px] leading-tight font-light tracking-tight tabular-nums">
+            {size(cap.free)} <span className="text-[15px] font-normal tracking-normal text-sub">{t`free`}</span>
           </p>
-        )}
-      </div>
-      <Stats
-        items={[
-          { label: t`Free · ${size(sum('size'))} total`, value: <Amount text={size(sum('free'))} /> },
-          { label: t`Used`, value: pct, unit: '%' },
-          { label: t`Storage pools`, value: pools.length, unit: hurt ? t`· ${hurt} degraded` : off ? t`· ${off} not mounted` : t`@pcs`, tone: hurt ? 'text-orange-300' : undefined },
-          { label: t`Drives`, value: disks.length, unit: weak ? t`· ${weak} need attention` : known ? t`· All healthy` : t`@drives`, tone: weak ? 'text-orange-300' : undefined },
-        ]}
-      />
-
-      <section>
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-[15px] font-medium tracking-tight">
-            <span className="max-md:hidden">{t`Storage pools`}</span>
-            <span className="md:hidden">{t`This NAS`}</span> <span className="ml-1 font-normal text-mute">{local.length}</span>
-          </h2>
-          <Menu
-            label={t`Add storage`}
-            width={280}
-            trigger={(tp) => (
-              <Button size="sm" icon={ICON.plus} {...tp}>
-                {t`Add`}
-              </Button>
-            )}
-            items={[
-              { label: t`New storage pool (local drives)`, icon: ICON.disk, onSelect: async () => setCreating(await ready()) },
-              { label: t`Mount network storage`, icon: ICON.cloud, hint: t`Cloud · SMB`, onSelect: async () => (await ready()) && setMounting('new') },
-            ]}
-          />
+          <p className="text-[13px] text-sub tabular-nums">{t`${size(cap.used)} used / ${size(cap.total)} total`}</p>
         </div>
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{local.map(poolCard)}</div>
-      </section>
-
-      <section>
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-[15px] font-medium tracking-tight">
-            {t`Network storage`} <span className="ml-1 font-normal text-mute">{mounts.length + net.length}</span>
-          </h2>
-          {edit && mounts.length + net.length > 0 && (
-            <Button size="sm" variant="ghost" icon={ICON.plus} className="max-md:hidden" onClick={async () => (await ready()) && setMounting('new')}>
-              {t`Mount`}
-            </Button>
-          )}
+        {trouble && <p className="mt-1 text-[13px] text-orange-300">{trouble}</p>}
+        <div className="mt-4">
+          <UsageBar thick segs={parts.length ? parts : cap.used ? [{ label: t`Used`, n: cap.used, cls: barTone(cap.used, cap.total) }] : []} cap={cap.total} />
         </div>
-        {mounts.length + net.length > 0 ? (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {mounts.map((m) => {
-              const on = m.status === 'on'
-              const known = on && m.total > 0
-              const full = known && isFull(m.used, m.total)
-              return (
-                <StorageCard
-                  key={m.id}
-                  name={m.name}
-                  onOpen={() => look(m.id)}
-                  items={mountItems(m, () => setMounting(m))}
-                  onMenu={show}
-                  dot={<Dot tone={full ? 'warn' : netStatus(m).tone} />}
-                  note={
-                    <>
-                      {!full && NET_KINDS[m.kind].name}
-                      <span className={on ? 'sr-only' : m.status === 'error' ? 'text-red-300' : undefined}> · {netStatus(m).text}</span>
-                      {full && <span className="text-orange-300">{t`Low on space`}</span>}
-                    </>
-                  }
-                  value={
-                    <span className={cn(!on && 'opacity-40')}>
-                      <span className={cn(CARD_NUM, full ? 'text-orange-300' : 'text-ink')}>
-                        <Amount text={known ? diskUsed(m.used, m.kind) : '—'} />
-                      </span>
-                      {known && t`Used`}
-                    </span>
-                  }
-                  aside={known ? t`${size(m.free, m.kind)} free` : ''}
-                  bar={<UsageBar segs={known ? [{ label: t`Used`, n: m.used, cls: barTone(m.used, m.total) }] : []} cap={m.total} kind={m.kind} />}
-                />
-              )
-            })}
-            {net.map((v) => {
-              const full = v.online && isFull(v.used, v.used + v.free)
-              return (
-                <StorageCard
-                  key={v.id}
-                  name={v.name}
-                  onOpen={() => look(v.id)}
-                  items={netItems(v)}
-                  onMenu={show}
-                  dot={<Dot tone={!v.online ? 'bad' : full ? 'warn' : 'ok'} />}
-                  note={
-                    <>
-                      {!full && netKind(v)}
-                      {!v.online && <span className="text-red-300"> · {t`Offline`}</span>}
-                      {full && <span className="text-orange-300">{t`Low on space`}</span>}
-                    </>
-                  }
-                  value={
-                    <>
-                      <span className={cn(CARD_NUM, full ? 'text-orange-300' : 'text-ink')}>
-                        <Amount text={v.online ? diskUsed(v.used) : '—'} />
-                      </span>
-                      {v.online && t`Used`}
-                    </>
-                  }
-                  aside={v.online ? t`${size(v.free)} free` : <span className="font-mono">{v.source}</span>}
-                  bar={<UsageBar segs={v.online ? [{ label: t`Used`, n: v.used, cls: barTone(v.used, v.used + v.free) }] : []} cap={v.used + v.free} />}
-                />
-              )
-            })}
+        {!kinds && cap.used > 0 && (
+          // Keeps the room of the four parts until they are counted, so the page doesn't jump
+          <div aria-hidden="true" className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-[13px]">
+            {[0, 1, 2, 3].map((i) => (
+              <span key={i} className="h-[1.5em] w-28" />
+            ))}
           </div>
-        ) : !edit ? (
-          <p className="text-[13px] text-sub">{t`No network storage yet.`}</p>
-        ) : (
-          <button
-            type="button"
-            onClick={async () => (await ready()) && setMounting('new')}
-            className="flex w-full flex-col items-center gap-2 rounded-xl border border-dashed border-edge px-6 py-10 text-center transition-colors hover:border-dash hover:bg-tint/[0.02]"
-          >
-            <Icon d={ICON.cloud} size={20} stroke={1.6} className="text-mute" />
-            <span className="text-sm">{t`Mount network storage`}</span>
-            <span className="text-xs text-sub">{t`Cloud drives, SMB, NFS, WebDAV, FTP, SFTP or S3`}</span>
-          </button>
+        )}
+        {parts.length > 0 && (
+          <ul className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-[13px]">
+            {parts.map((x) => {
+              const href = x.id === 'rest' ? spaceLink('space') : partLink(x.id, local, each)
+              const inner = (
+                <>
+                  <span className={cn('size-2 shrink-0 rounded-full', x.cls)} />
+                  <span className="text-sub transition-colors group-hover:text-ink">{x.label}</span>
+                  <span className="tabular-nums">{x.n < 1e9 ? bytes(Math.round(x.n)) : size(x.n)}</span>
+                </>
+              )
+              const row = 'group flex items-center gap-2 whitespace-nowrap'
+              return (
+                <li key={x.id}>
+                  {href ? (
+                    <a href={href} className={row}>
+                      {inner}
+                    </a>
+                  ) : (
+                    <span className={row}>{inner}</span>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
         )}
       </section>
+
+      <Group title={t`Local storage pools`} action={edit && { name: t`Add`, run: async () => setCreating(await ready()) }}>
+        <Cards rows={local.map(poolRow)} empty={t`No storage pools yet.`} />
+      </Group>
+
+      <Group title={t`Network storage`} action={edit && { name: t`Mount`, run: async () => (await ready()) && setMounting('new') }}>
+        <Cards rows={netRows} empty={t`No network storage yet.`} />
+      </Group>
 
       {/* Pools on USB drives in a group of their own: they come and go, and are ejected rather than deleted */}
       {usb.length > 0 && (
-        <section>
-          <h2 className="mb-4 text-[15px] font-medium tracking-tight">
-            {t`External storage`} <span className="ml-1 font-normal text-mute">{usb.length}</span>
-          </h2>
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{usb.map(poolCard)}</div>
-        </section>
+        <Group title={t`External storage`}>
+          <Cards rows={usb.map(poolRow)} />
+        </Group>
       )}
 
       <AddMountDialog open={!!mounting} edit={mounting === 'new' ? null : mounting} onClose={() => setMounting(null)} />
       {dialogs}
-      {menu}
     </div>
+  )
+}
+
+/** One storage; used and total are empty when not known, unit is the network storage type for sizes */
+type Row = {
+  id: string
+  name: string
+  tone: 'ok' | 'warn' | 'bad' | 'accent' | 'mute'
+  status: string
+  note?: ReactNode
+  badge?: ReactNode
+  type: string
+  used: number | null
+  total: number | null
+  unit?: string
+  items: MenuItem[]
+  open: () => void
+}
+
+function Group({ title, action, children }: { title: string; action?: false | { name: string; run: () => void }; children: ReactNode }) {
+  return (
+    <section>
+      <div className="mb-3 flex h-8 items-center justify-between gap-3">
+        <h2 className="text-[15px] font-medium tracking-tight">{title}</h2>
+        {action && (
+          <Button size="sm" icon={ICON.plus} onClick={action.run}>
+            {action.name}
+          </Button>
+        )}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** One card per storage, as wide as a third of the page at most */
+function Cards({ rows, empty }: { rows: Row[]; empty?: string }) {
+  const { show, menu } = useContextMenu()
+  if (!rows.length) return <p className="card px-5 py-10 text-center text-[13px] text-sub">{empty}</p>
+  return (
+    <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:gap-4">
+      {rows.map((r) => (
+        <li
+          key={r.id}
+          tabIndex={0}
+          onClick={r.open}
+          onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && r.open()}
+          onContextMenu={(e) => show(e, r.items)}
+          className="card card-pad flex min-w-0 cursor-pointer flex-col transition-colors hover:border-dash hover:bg-hover/40"
+        >
+          <StorageCard row={r} />
+        </li>
+      ))}
+      {menu}
+    </ul>
+  )
+}
+
+function StorageCard({ row: r }: { row: Row }) {
+  const known = r.used != null && !!r.total
+  const full = known && isFull(r.used!, r.total!)
+  return (
+    <>
+      <div className="flex items-start gap-2.5">
+        <span className="flex h-5 shrink-0 items-center">
+          <Dot tone={r.tone === 'ok' && full ? 'warn' : r.tone} />
+          <span className="sr-only">{r.status}</span>
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm leading-5 font-medium">
+            <span className="min-w-0 wrap-anywhere">{r.name}</span>
+            {r.badge}
+          </span>
+          <span className="mt-0.5 block text-xs text-sub">{r.type}</span>
+        </span>
+        <span className="-my-1.5 -mr-2 shrink-0">
+          <Menu label={t`More actions for ${r.name}`} items={r.items} />
+        </span>
+      </div>
+      {r.note && <p className="mt-2 text-[13px] wrap-anywhere text-sub">{r.note}</p>}
+      {known ? (
+        <div className="mt-auto pt-3">
+          <p className="mb-2 flex items-baseline justify-between gap-3 text-[13px] tabular-nums">
+            <span>
+              {size(r.used!, r.unit)} <span className="text-sub">/ {size(r.total!, r.unit)}</span>
+            </span>
+            <span className={full ? 'text-orange-300' : 'text-sub'}>{share(r.used!, r.total!)}</span>
+          </p>
+          <UsageBar segs={[{ label: t`Used`, n: r.used!, cls: barTone(r.used!, r.total!) }]} cap={r.total!} kind={r.unit} />
+        </div>
+      ) : (
+        !!r.total && <p className="mt-2 text-[13px] text-sub tabular-nums">{t`${size(r.total, r.unit)} total`}</p>
+      )}
+    </>
   )
 }

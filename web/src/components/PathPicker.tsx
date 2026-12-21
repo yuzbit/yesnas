@@ -1,9 +1,9 @@
-import { thumbUrl } from '../api/files'
+import { sizeOf, thumbUrl } from '../api/files'
 import { usePlace } from '../api/place'
 import { useEffect, useState } from 'react'
 import { listInside, makeDir, volumeOf, type Inside, type Volume } from '../api/sharing'
 import { cn } from '../lib/cn'
-import { disk } from '../lib/format'
+import { bytes, disk } from '../lib/format'
 import { toast } from '../lib/toast'
 import { Input, Select } from './form'
 import { Icon } from './Icon'
@@ -14,11 +14,20 @@ import { t } from '../lib/i18n'
 
 const PAGE = 120
 
+/** The kind of place, for the headings on the left: the user's own folder, shared folders, local storage, network storage */
+const groupOf = (v: Volume) => {
+  const k: string = v.kind ?? '' // places from Files also have kinds wider than a volume's
+  return v.pool === 'mine' ? 'mine' : k === 'folder' ? 'shared' : !k || ['pool', 'system', 'home'].includes(k) ? 'storage' : 'net'
+}
+const GROUP_NAME: Record<string, string> = { shared: t`Shared folders`, storage: t`Storage`, net: t`Network storage` }
+
 /**
  * Choose a host directory: storage volumes on the left, step-by-step folder browsing on the right, with in-place folder creation. Files are listed too, to help recognize folders, but can't be chosen.
  * browse: lists folders this way instead of from the storage volumes; only for reading from a folder, so no new ones can be created.
  * check: returns the reason the current directory can't be chosen. ext: switches to choosing a file, listing only these extensions (comma-separated, each with its dot); one click selects.
  * pictures: browse lists pictures to choose one from, shown small; one click selects.
+ * multiple: with ext, a click ticks a file instead, across folders, and onPickMany gets all the ticked ones.
+ * make: creates a folder (its full path) when browsing, with the user's own permissions; null when it failed and said why.
  */
 export function PathPicker({
   ext,
@@ -32,8 +41,14 @@ export function PathPicker({
   title = t`Choose folder`,
   note,
   browse,
+  multiple = false,
+  onPickMany,
+  make,
 }: {
+  make?: (path: string) => Promise<string | null>
   ext?: string
+  multiple?: boolean
+  onPickMany?: (paths: string[]) => void
   pictures?: boolean
   browse?: (path: string, all: boolean) => Promise<Inside>
   note?: string
@@ -52,11 +67,13 @@ export function PathPicker({
   const [shown, setShown] = useState(PAGE) // how many pictures; scrolling down shows more
   const [mk, setMk] = useState<string | null>(null)
   const [all, setAll] = useState(false) // also list hidden folders
+  const [chosen, setChosen] = useState<string[]>([]) // the files ticked so far, when several can be chosen
 
   useEffect(() => {
     if (!open) return
     setMk(null)
     setAll(false)
+    setChosen([])
     // Start from the parent: the entered directory may not exist yet
     const vol = value ? volumeOf(value, vols) : undefined
     setPath(vol && value && value !== vol.path ? value.slice(0, value.lastIndexOf('/')) : ((vol ?? vols[0])?.path ?? ''))
@@ -92,10 +109,31 @@ export function PathPicker({
 
   const bad = check?.(path) ?? ''
 
+  // The size of what would be chosen, counted on the server after a short pause; a new choice cancels the count before.
+  // Whole storage volumes are left out: counting a disk takes long and the free space is shown beside it already.
+  const counted = multiple ? chosen : !file && path && !(vol?.path === path && ['storage', 'net'].includes(groupOf(vol))) ? [path] : []
+  const key = counted.join('\n')
+  const [size, setSize] = useState<{ key: string; size: number; files: number } | null>(null)
+  useEffect(() => {
+    setSize(null)
+    if (!open || !key) return
+    const stop = new AbortController()
+    const wait = setTimeout(() => {
+      void Promise.all(key.split('\n').map((p) => sizeOf(p, stop.signal))).then(
+        (l) => setSize({ key, size: l.reduce((n, r) => n + r.size, 0), files: l.reduce((n, r) => n + r.files, 0) }),
+        () => {}, // cancelled, or couldn't be counted: nothing is shown
+      )
+    }, 300)
+    return () => (clearTimeout(wait), stop.abort())
+  }, [open, key])
+  const sized = size?.key === key ? (multiple ? t`${counted.length} chosen, ${bytes(size.size)}` : t`${bytes(size.size)} in ${size.files} files`) : key ? t`Calculating size…` : ''
+
   const create = async () => {
     if (mk == null || mkError) return
     try {
-      setPath(await makeDir(`${path}/${name}`))
+      const made = await (make ?? makeDir)(`${path}/${name}`)
+      if (!made) return
+      setPath(made)
       setMk(null)
     } catch (e) {
       toast.error(t`Couldn't create`, { desc: (e as Error).message })
@@ -111,13 +149,17 @@ export function PathPicker({
       desc={note}
       footer={
         <>
-          <span className={cn('mr-auto min-w-0 truncate text-xs', bad ? 'text-red-300' : 'font-mono text-sub')} title={path}>
-            {bad || (vol ? vol.name + path.slice(vol.path.length) : path)}
-          </span>
+          {/* the path is in the breadcrumb above already; here, how big the choice is */}
+          <span className={cn('mr-auto min-w-0 truncate text-xs tabular-nums', bad ? 'text-red-300' : 'text-sub')}>{bad || sized}</span>
           <Button onClick={onClose}>{t`Cancel`}</Button>
           {!file && (
             <Button variant="primary" disabled={!path || !!bad} onClick={() => (onPick(path), onClose())}>
               {t`Choose this folder`}
+            </Button>
+          )}
+          {multiple && (
+            <Button variant="primary" disabled={!chosen.length} onClick={() => (onPickMany?.(chosen), onClose())}>
+              {chosen.length ? t`Choose ${chosen.length}` : t`Choose`}
             </Button>
           )}
         </>
@@ -125,10 +167,14 @@ export function PathPicker({
     >
       <div className="-mx-6 -mb-6 grid h-[min(420px,60vh)] grid-cols-[200px_minmax(0,1fr)] border-t border-edge max-sm:grid-cols-1">
         <ul className="space-y-0.5 overflow-y-auto border-r border-edge p-2 max-sm:hidden" aria-label={t`Volumes`}>
-          {vols.map((v) => {
+          {vols.map((v, i) => {
             const on = vol?.path === v.path
+            const g = groupOf(v)
+            // a heading where the kind of place changes, when there is more than one kind; the user's own folder needs none
+            const head = new Set(vols.map(groupOf)).size > 1 && g !== 'mine' && (i === 0 || groupOf(vols[i - 1]) !== g)
             return (
               <li key={v.path}>
+                {head && <div className={cn('px-2.5 pb-1 text-[11px] font-medium text-mute', i > 0 && 'pt-3')}>{GROUP_NAME[g]}</div>}
                 <button
                   type="button"
                   onClick={() => (setPath(v.path), setMk(null))}
@@ -178,7 +224,7 @@ export function PathPicker({
             >
               <Icon d={ICON.eye} size={14} stroke={1.8} />
             </button>
-            {!file && !browse && (
+            {!file && (!browse || make) && (
               <Button size="sm" variant="ghost" icon={ICON.plus} className="shrink-0" onClick={() => setMk('')}>
                 {t`New folder`}
               </Button>
@@ -255,23 +301,28 @@ export function PathPicker({
               </li>
             )}
             {ext &&
-              here?.files.map((f) => (
-                <li key={f}>
-                  <button
-                    type="button"
-                    onClick={() => (onPick(`${path}/${f}`), onClose())}
-                    className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-tint/[0.05]"
-                  >
-                    <Icon d={ICON.file} size={15} stroke={1.7} className="shrink-0 text-sub" />
-                    <span className="flex-1 break-all">{f}</span>
-                  </button>
-                </li>
-              ))}
+              here?.files.map((f) => {
+                const p = `${path}/${f}`
+                const on = chosen.includes(p)
+                return (
+                  <li key={f}>
+                    <button
+                      type="button"
+                      aria-pressed={multiple ? on : undefined}
+                      onClick={() => (multiple ? setChosen((c) => (on ? c.filter((x) => x !== p) : [...c, p])) : (onPick(p), onClose()))}
+                      className={cn('flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors', on ? 'bg-tint/[0.07]' : 'hover:bg-tint/[0.05]')}
+                    >
+                      <Icon d={on ? ICON.check : ICON.file} size={15} stroke={on ? 2 : 1.7} className={cn('shrink-0', on ? 'text-accent' : 'text-sub')} />
+                      <span className="flex-1 break-all">{f}</span>
+                    </button>
+                  </li>
+                )
+              })}
             {here && !here.dirs.length && !here.files.length && mk == null && (
               <li className="flex h-full flex-col items-center justify-center gap-1 py-10 text-center">
                 <Icon d={ICON.folder} size={22} stroke={1.5} className="text-mute" />
                 <span className="mt-1 text-[13px] text-sub">{pictures ? t`No pictures here` : ext ? t`No usable files here` : t`This folder is empty`}</span>
-                {!file && !browse && <span className="text-xs text-mute">{t`Choose this folder, or create a new one`}</span>}
+                {!file && (!browse || make) && <span className="text-xs text-mute">{t`Choose this folder, or create a new one`}</span>}
               </li>
             )}
           </ul>

@@ -1,17 +1,17 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { DDNS_PROVIDERS, loadRemote, remote, saveRemote, type Ddns, type Remote as State } from '../../../api/remote'
 import { Field, Input, Select } from '../../../components/form'
-import { Icon } from '../../../components/Icon'
 import { ICON } from '../../../components/icons'
 import { Dialog } from '../../../components/overlay'
-import { SettingRow, SettingsPanel } from '../../../components/Settings'
-import { Button, DialogActions, Toggle } from '../../../components/ui'
+import { DialogRow, NavRow, SettingsPanel } from '../../../components/Settings'
+import { Button, DialogActions, Toggle, Knock } from '../../../components/ui'
 import { usePoll } from '../../../lib/hooks'
 import { confirm } from '../../../lib/confirm'
 import { copyText } from '../../../lib/copy'
 import { useStore } from '../../../lib/store'
 import { toast } from '../../../lib/toast'
-import { OutsideRow } from './Outside'
+import { PortEditor, useOpenPorts, type Entry } from './Outside'
+import { setOutside } from '../../../api/security'
 import { day, type Props } from './utils'
 import { t } from '../../../lib/i18n'
 
@@ -47,53 +47,67 @@ async function askCert(domain: string, again = false) {
 /** go.yesnas.com: one link that finds this NAS; it belongs with the local network, since from outside it needs DDNS or Tailscale */
 export function FinderRow() {
   const r = useStore(remote)
+  const [open, setOpen] = useState(false)
+  if (!r) return null
   return (
-    <SettingRow
-      title="go.yesnas.com"
-      desc={
-        r?.my.on && r.my.error ? (
-          bad(r.my.error)
-        ) : (
-          <>
-            {t`Use one link to access this NAS. Shares its name and network addresses.`}
-            <span className="mt-1 block">{t`For remote access, set up DDNS or Tailscale, then sign in once through it on the local network. Other VPNs or proxies may interfere.`}</span>
-          </>
-        )
-      }
-    >
-      {r?.my.on && (
-        <Button size="sm" variant="ghost" icon={ICON.copy} onClick={() => copyText('https://go.yesnas.com', t`Address copied`)}>
-          {t`Copy`}
-        </Button>
-      )}
-      {r && <Toggle on={r.my.on} label="go.yesnas.com" onChange={(on) => void act('my', { on })} />}
-    </SettingRow>
+    <>
+      <NavRow
+        title="go.yesnas.com"
+        desc={r.my.on && r.my.error ? bad(r.my.error) : undefined}
+        dot={!r.my.on ? 'mute' : r.my.error ? 'bad' : 'ok'}
+        value={r.my.on ? t`Enabled@status` : t`Not enabled`}
+        onClick={() => setOpen(true)}
+      />
+      <FinderDialog open={open} now={r.my.on} onClose={() => setOpen(false)} />
+    </>
   )
 }
 
-export function Remote({ s }: Props) {
-  const r = useStore(remote)
-  const [ddns, setDdns] = useState(false)
-  // Check more often while it is changing
-  const busy =
-    !!r && ((r.my.on && !r.my.ready && !r.my.error) || (r.tunnel.on && r.tunnel.state !== 'on') || r.cert.busy || (r.ddns.enabled && !r.ddns.at) || (r.upnp.on && !r.upnp.port && !r.upnp.error))
-  usePoll(loadRemote, busy ? 2000 : 30_000)
+function FinderDialog({ open, now, onClose }: { open: boolean; now: boolean; onClose: () => void }) {
+  const [on, setOn] = useState(now)
+  const [last, setLast] = useState(false)
+  if (open !== last) {
+    setLast(open)
+    if (open) setOn(now)
+  }
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="sm"
+      title="go.yesnas.com"
+      footer={
+        <DialogActions onCancel={onClose} disabled={on === now} onClick={async () => (await act('my', { on }), onClose())}>
+          {t`Save`}
+        </DialogActions>
+      }
+    >
+      <div>
+        <DialogRow label={t`Turn on go.yesnas.com`} desc={t`Use one link to access this NAS. Shares its name and network addresses.`}>
+          <Toggle on={on} label="go.yesnas.com" onChange={setOn} />
+        </DialogRow>
+        {now && (
+          <DialogRow label={t`Address`} desc={addr('https://go.yesnas.com')}>
+            <Button size="sm" variant="ghost" icon={ICON.copy} onClick={() => copyText('https://go.yesnas.com', t`Address copied`)}>
+              {t`Copy`}
+            </Button>
+          </DialogRow>
+        )}
+      </div>
+      <p className="mt-3 text-xs leading-5 text-sub">{t`For remote access, set up DDNS or Tailscale, then sign in once through it on the local network. Other VPNs or proxies may interfere.`}</p>
+    </Dialog>
+  )
+}
 
-  const tn = r?.tunnel
-  const d = r?.ddns
-  const site = d?.enabled ? `https://${d.domain}${s.web.https === 443 ? '' : `:${s.web.https}`}` : ''
-  const upnp = async (on: boolean) => {
-    const ok =
-      !on ||
-      (await confirm({
-        title: t`Open ports on the router?`,
-        desc: t`Anyone on the internet will be able to open this NAS's sign-in page (HTTPS, port ${s.web.https}). Make sure admin passwords are strong. If it's just for you, the encrypted tunnel above is safer.`,
-        confirmText: t`Open ports`,
-        danger: true,
-      }))
-    if (ok) await act('upnp', { on })
+function TailscaleDialog({ open, tn, onClose }: { open: boolean; tn: State['tunnel']; onClose: () => void }) {
+  const [on, setOn] = useState(tn.on)
+  const [last, setLast] = useState(false)
+  if (open !== last) {
+    setLast(open)
+    if (open) setOn(tn.on)
   }
   const logout = async () => {
+    onClose()
     const ok = await confirm({
       title: t`Sign out of Tailscale?`,
       desc: t`You won't be able to reach this NAS from the internet, and devices connected through Tailscale will disconnect. To sign in again, open this page on your local network. The address may change after you sign in again.`,
@@ -102,102 +116,199 @@ export function Remote({ s }: Props) {
     })
     if (ok) await act('logout', {})
   }
-  const c = r?.cert
-
-  const account = !tn ? (
-    t`Loading…`
-  ) : (
-    <>
-      {tn.state === 'on' ? (
-        <button type="button" title={t`Copy address`} onClick={() => copyText(tn.url, t`Address copied`)} className="flex max-w-full items-center gap-1.5 text-left transition-colors hover:text-ink">
-          <span className="min-w-0 font-mono wrap-anywhere sm:truncate">{tn.url}</span>
-          <Icon d={ICON.copy} size={13} className="shrink-0" />
-        </button>
-      ) : (
-        tunnelDesc(tn)
-      )}
-      {!!tn.user && (
-        <div className="mt-1 flex flex-wrap items-center gap-x-2">
-          <span className="min-w-0 wrap-anywhere sm:truncate">{tn.user}</span>
-          <button type="button" onClick={() => void logout()} className="shrink-0 text-accent hover:underline">
-            {t`Sign out`}
-          </button>
-        </div>
-      )}
-    </>
-  )
-
   return (
-    <>
-      <SettingsPanel id="sys-remote" title={t`Remote access`}>
-        {r?.wan.ip && (
-          <SettingRow title={t`Public IPv4`} desc={r.wan.public ? undefined : t`Behind carrier NAT. The internet can't reach it`}>
-            <span className="font-mono text-[13px] text-ink-2">{r.wan.public ? r.wan.ip : t`None`}</span>
-          </SettingRow>
-        )}
-        <SettingRow title="Tailscale" desc={account}>
-          {!!tn?.auth && (
-            <Button size="sm" onClick={() => window.open(tn.auth, '_blank', 'noopener')}>
-              {tn.state === 'login' ? t`Sign in` : t`Approve`}
-            </Button>
-          )}
-          {tn && <Toggle on={tn.on} label="Tailscale" onChange={(on) => void act('tunnel', { on })} />}
-        </SettingRow>
-        <SettingRow title="DDNS" desc={d?.enabled ? (d.error ? bad(d.error) : addr(site)) : t`Use a fixed domain when you have a public IP`}>
-          {d?.enabled && !d.error && (
-            <Button size="sm" variant="ghost" icon={ICON.copy} onClick={() => copyText(site, t`Address copied`)}>
-              {t`Copy`}
-            </Button>
-          )}
-          <Button size="sm" disabled={!d} onClick={() => setDdns(true)}>
-            {t`Configure`}
-          </Button>
-        </SettingRow>
-        {d?.enabled && c && (
-          <SettingRow
-            title={t`HTTPS certificate`}
-            desc={
-              c.error
-                ? bad(c.error)
-                : c.busy
-                  ? t`Requesting. This takes a few minutes…`
-                  : c.ends
-                    ? t`Let's Encrypt · Renews automatically`
-                    : t`No certificate yet. Browsers will show a security warning`
-            }
-          >
-            {c.ends > 0 && !c.busy && <span className="text-[13px] text-ink-2">{t`Expires ${day(c.ends)}`}</span>}
-            {(c.busy || !c.ends || !!c.error) && (
-              <Button size="sm" loading={c.busy} onClick={() => void askCert(d.domain, !!c.ends)}>
-                {c.busy ? t`Requesting@busy` : c.error ? t`Try again` : t`Get certificate`}
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="sm"
+      title="Tailscale"
+      footer={
+        <DialogActions onCancel={onClose} disabled={on === tn.on} onClick={async () => (await act('tunnel', { on }), onClose())}>
+          {t`Save`}
+        </DialogActions>
+      }
+    >
+      <div>
+        <DialogRow label={t`Turn on Tailscale`} desc={t`Access from the internet through an encrypted tunnel. No public IP needed`}>
+          <Toggle on={on} label="Tailscale" onChange={setOn} />
+        </DialogRow>
+        {tn.on && tn.state !== 'on' && (
+          <DialogRow label={t`Status`} desc={tunnelDesc(tn)}>
+            {!!tn.auth && (
+              <Button size="sm" onClick={() => window.open(tn.auth, '_blank', 'noopener')}>
+                {tn.state === 'login' ? t`Sign in` : t`Approve`}
               </Button>
             )}
-          </SettingRow>
+          </DialogRow>
         )}
-      </SettingsPanel>
-      <SettingsPanel id="sys-ports" title={t`Internet ports`}>
-        <SettingRow
-          title={t`UPnP port mapping`}
-          desc={
-            r?.upnp.on && r.upnp.error ? (
-              bad(r.upnp.error)
-            ) : r?.upnp.on && r.upnp.port ? (
+        {tn.on && tn.state === 'on' && (
+          <DialogRow label={t`Address`} desc={addr(tn.url)}>
+            <Button size="sm" variant="ghost" icon={ICON.copy} onClick={() => copyText(tn.url, t`Address copied`)}>
+              {t`Copy`}
+            </Button>
+          </DialogRow>
+        )}
+        {!!tn.user && (
+          <DialogRow label={t`Account`} desc={tn.user}>
+            <Button size="sm" variant="ghost" onClick={() => void logout()}>
+              {t`Sign out`}
+            </Button>
+          </DialogRow>
+        )}
+      </div>
+    </Dialog>
+  )
+}
+
+function PortMapDialog({ open, onClose, upnp, status, onUpnp }: { open: boolean; onClose: () => void; upnp: boolean; status: ReactNode; onUpnp: (on: boolean) => Promise<void> }) {
+  const { entries, choices } = useOpenPorts()
+  const [list, setList] = useState<Entry[]>([])
+  const [on, setOn] = useState(false)
+  const [last, setLast] = useState(false)
+  if (open !== last) {
+    setLast(open)
+    if (open) (setList(entries), setOn(upnp))
+  }
+  const key = (l: Entry[]) =>
+    l
+      .map((e) => `${e.admin ? 'a' : ''}${e.port}${e.tcp ? 't' : ''}${e.udp ? 'u' : ''}`)
+      .sort()
+      .join()
+  const moved = key(list) !== key(entries)
+  const save = async () => {
+    if (moved) {
+      const own = list.filter((e) => !e.admin)
+      const ports = [...new Set(own.map((e) => e.port))].sort((a, b) => a - b)
+      if (
+        !(await setOutside(
+          ports,
+          list.some((e) => e.admin),
+          own.filter((e) => e.udp).map((e) => e.port),
+          own.filter((e) => !e.tcp).map((e) => e.port),
+        ))
+      )
+        return
+    }
+    onClose()
+    if (on !== upnp) await onUpnp(on)
+  }
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="md"
+      title={t`Port mapping`}
+      footer={
+        <DialogActions onCancel={onClose} disabled={!moved && on === upnp} onClick={save}>
+          {t`Save`}
+        </DialogActions>
+      }
+    >
+      <div>
+        <DialogRow label={t`UPnP port mapping`} desc={status}>
+          <Toggle on={on} label={t`UPnP port mapping`} onChange={setOn} />
+        </DialogRow>
+      </div>
+      <div className="mt-4 mb-2 text-xs text-sub">{t`Ports open to the internet`}</div>
+      <PortEditor list={list} setList={setList} choices={choices} />
+    </Dialog>
+  )
+}
+
+export function Remote({ s }: Props) {
+  const r = useStore(remote)
+  const [ddns, setDdns] = useState(false)
+  const [ts, setTs] = useState(false)
+  const [map, setMap] = useState(false)
+  const [asking, setAsking] = useState(false) // waiting for the router to open the port
+  const open = useOpenPorts().list
+  // Check more often while it is changing
+  const busy =
+    !!r &&
+    ((r.my.on && !r.my.ready && !r.my.error) ||
+      (r.tunnel.on && r.tunnel.state !== 'on') ||
+      r.cert.busy ||
+      (r.ddns.enabled && !r.ddns.at) ||
+      (r.upnp.on && !r.upnp.port && !r.upnp.extra?.length && !r.upnp.error && !r.upnp.failed && open.length > 0))
+  usePoll(loadRemote, busy ? 2000 : 30_000)
+
+  const tn = r?.tunnel
+  const d = r?.ddns
+  const site = d?.enabled ? `https://${d.domain}${s.web.https === 443 ? '' : `:${s.web.https}`}` : ''
+  const upnp = async (on: boolean) => {
+    setAsking(on)
+    await act('upnp', { on })
+    setAsking(false)
+  }
+  const c = r?.cert
+  const u = r?.upnp
+  const upnpStatus =
+    u?.on && u.error ? (
+      bad(u.error)
+    ) : u?.on && (u.port || u.extra?.length) ? (
+      <>
+        <span title={[u.port, ...(u.extra ?? [])].filter((p) => p > 0).join(t`, `)}>{t`${[u.port, ...(u.extra ?? [])].filter((p) => p > 0).length} ports mapped`}</span>
+        {r?.wan.ip && !r.wan.public ? t`, but there's no public IP, so the internet can't reach it` : ''}
+        {u.failed && bad(t`; couldn't open: ${u.failed}`)}
+      </>
+    ) : (
+      t`Automatically open the ports below on your router`
+    )
+
+  return (
+    <SettingsPanel
+      id="sys-remote"
+      title={t`Remote access`}
+      actions={
+        r?.wan.ip && (
+          <span className="text-[13px] text-sub">
+            {r.wan.public ? (
               <>
-                {t`Ports ${[r.upnp.port, ...(r.upnp.extra ?? [])].join(t`, `)} open on the router`}
-                {r.wan.ip && !r.wan.public ? t`, but there's no public IP, so the internet can't reach it` : ''}
-                {r.upnp.failed && bad(t`; couldn't open: ${r.upnp.failed}`)}
+                {t`Public IP`} <span className="ml-1 font-mono text-ink-2">{r.wan.ip}</span>
               </>
             ) : (
-              t`Automatically open the admin page port and the ports added below on your router`
-            )
+              t`No public IP (carrier NAT)`
+            )}
+          </span>
+        )
+      }
+    >
+      <NavRow
+        title="Tailscale"
+        desc={tn?.on ? (tn.state === 'on' ? addr(tn.url) : tunnelDesc(tn)) : undefined}
+        dot={!tn?.on ? 'mute' : tn.state === 'on' ? 'ok' : tn.state === 'error' ? 'bad' : tn.state === 'starting' ? 'mute' : 'warn'}
+        value={!tn ? '' : !tn.on ? t`Not enabled` : tn.state === 'on' ? t`Enabled@status` : tn.state === 'starting' ? t`Connecting…` : t`Action needed`}
+        onClick={tn && (() => setTs(true))}
+      />
+      <NavRow
+        title="DDNS"
+        desc={d?.enabled ? (d.error ? bad(d.error) : addr(site)) : undefined}
+        dot={!d?.enabled ? 'mute' : d.error ? 'bad' : 'ok'}
+        value={d?.enabled ? t`Enabled@status` : t`Not configured@status`}
+        onClick={d && (() => setDdns(true))}
+      />
+      {d?.enabled && c && (
+        <NavRow
+          title={t`HTTPS certificate`}
+          desc={
+            c.error ? bad(c.error) : c.busy ? t`Requesting. This takes a few minutes…` : c.ends ? t`Let's Encrypt · Renews automatically` : t`No certificate yet. Browsers will show a security warning`
           }
-        >
-          {r && <Toggle on={r.upnp.on} label={t`UPnP port mapping`} onChange={(v) => void upnp(v)} />}
-        </SettingRow>
-        <OutsideRow />
-      </SettingsPanel>
+          value={c.ends > 0 && !c.busy ? t`Expires ${day(c.ends)}` : c.busy ? undefined : c.error ? t`Try again` : t`Get certificate`}
+          onClick={c.busy || (c.ends > 0 && !c.error) ? undefined : () => void askCert(d.domain, !!c.ends)}
+        />
+      )}
+      <NavRow
+        id="sys-ports"
+        title={t`Port mapping`}
+        desc={u?.on && u.error ? bad(u.error) : open.map((p) => `${p.name} ${p.port}`).join(' · ') || t`No ports allowed yet`}
+        dot={u?.on ? (u.error ? 'bad' : 'ok') : undefined}
+        value={asking ? <Knock className="w-11 justify-center" label={t`Opening ports on the router…`} /> : u?.on ? t`UPnP on` : t`UPnP off`}
+        onClick={() => setMap(true)}
+      />
+      {tn && <TailscaleDialog open={ts} tn={tn} onClose={() => setTs(false)} />}
       {d && <DdnsDialog open={ddns} now={d} onClose={() => setDdns(false)} />}
-    </>
+      <PortMapDialog open={map} onClose={() => setMap(false)} upnp={!!u?.on} status={upnpStatus} onUpnp={upnp} />
+    </SettingsPanel>
   )
 }
 
@@ -238,8 +349,9 @@ function DdnsDialog({ open, now, onClose }: { open: boolean; now: State['ddns'];
     <Dialog
       open={open}
       onClose={onClose}
+      size="sm"
       title="DDNS"
-      desc={t`Updates your domain automatically when your public IP changes. Your internet connection needs a public IP.`}
+      desc={t`Updates your domain automatically when your public IP changes.`}
       footer={
         <DialogActions onCancel={onClose} disabled={saving} onClick={save}>
           {saving ? t`Checking…` : t`Save`}
@@ -247,10 +359,11 @@ function DdnsDialog({ open, now, onClose }: { open: boolean; now: State['ddns'];
       }
     >
       <div className="space-y-5">
-        <label className="flex items-center justify-between gap-4">
-          <span className="text-sm font-medium">{t`Turn on DDNS`}</span>
-          <Toggle on={d.enabled} label={t`Turn on DDNS`} onChange={(enabled) => setD({ ...d, enabled })} />
-        </label>
+        <div className="-mt-2">
+          <DialogRow label={t`Turn on DDNS`}>
+            <Toggle on={d.enabled} label={t`Turn on DDNS`} onChange={(enabled) => setD({ ...d, enabled })} />
+          </DialogRow>
+        </div>
         <div className={d.enabled ? 'space-y-5' : 'pointer-events-none space-y-5 opacity-45'}>
           <Field label={t`Provider`}>
             {(id) => <Select id={id} value={d.provider} onChange={(provider) => setD({ ...d, provider, key: '' })} options={DDNS_PROVIDERS.map((x) => ({ id: x.id, name: x.name }))} />}

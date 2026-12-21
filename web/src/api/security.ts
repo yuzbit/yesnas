@@ -53,9 +53,12 @@ export type Security = {
   check: { at: number; score: number; items: Check[] } | null
   watching: boolean
   problem?: string
-  outside: boolean
   open: number[]
-  /** HTTPS port of the admin page, always allowed when internet access is restricted */
+  /** of open, the ports the router also passes UDP to */
+  udp: number[]
+  /** of open, the ports the router passes only UDP to */
+  noTcp: number[]
+  /** HTTPS port of the admin page, reachable from the internet unless adminOn is off */
   admin: number
   /** The admin page is reachable from the internet */
   adminOn: boolean
@@ -80,10 +83,10 @@ export const runCheck = () => send('/check', 'POST', '')
 export const fixCheck = (id: string) => send(`/fix/${id}`, 'POST', t`Resolved`)
 export const unban = (ip: string) => send(`/bans/${encodeURIComponent(ip)}`, 'DELETE', t`Unblocked ${ip}`)
 export const restoreIncident = (id: string) => send(`/incidents/${id}/restore`, 'POST', t`Restoring files`, {})
-export const setOutside = (on: boolean, ports: number[], admin?: boolean) => send('/outside', 'PUT', on ? t`Remote access restricted` : t`Remote access restriction removed`, { on, ports, admin })
+export const setOutside = (ports: number[], admin?: boolean, udp: number[] = [], noTcp: number[] = []) => send('/outside', 'PUT', t`Saved`, { ports, admin, udp, noTcp })
 
 /** Choices offered directly when adding a port reachable from the internet: admin page, sharing services, websites, containers */
-export type PortChoice = { port: number; name: string; group: string; admin?: boolean }
+export type PortChoice = { port: number; name: string; group: string; admin?: boolean; tcp: boolean; udp: boolean }
 export const portChoices = () => request<PortChoice[]>(`${PATH}/ports`).catch(() => [] as PortChoice[])
 export const setMonitor = (on: boolean) => send('/monitor', 'PUT', on ? t`Intrusion detection turned on` : t`Intrusion detection turned off`, { on })
 export const acceptAlert = (id: string) => send(`/alerts/${id}/accept`, 'POST', '', {})

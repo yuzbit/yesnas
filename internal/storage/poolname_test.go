@@ -11,8 +11,8 @@ func TestPoolName(t *testing.T) {
 		{"en", "Photos", "Photos"},
 		{"zh", "BTRFS partition", "BTRFS 分区"},
 	} {
-		if got := poolName(c.lang, c.in); got != c.want {
-			t.Errorf("poolName(%q, %q) = %q, want %q", c.lang, c.in, got, c.want)
+		if got := PoolName(c.lang, c.in); got != c.want {
+			t.Errorf("PoolName(%q, %q) = %q, want %q", c.lang, c.in, got, c.want)
 		}
 	}
 }

@@ -21,6 +21,8 @@ type Candidate struct {
 	Name  string `json:"name"`
 	Group string `json:"group"`           // YesNAS, share services, websites, containers
 	Admin bool   `json:"admin,omitempty"` // admin page: follows when the port changes
+	TCP   bool   `json:"tcp"`             // the protocols it uses, ticked when it is added
+	UDP   bool   `json:"udp"`
 }
 
 func (s *Service) portRoutes(mux *http.ServeMux) {
@@ -38,16 +40,16 @@ func (s *Service) candidates(ctx context.Context) []Candidate {
 	on := listeningPorts()
 	out := []Candidate{}
 	if p := s.Admin(); p > 0 {
-		out = append(out, Candidate{Port: p, Name: "YesNAS admin page", Group: "YesNAS", Admin: true})
+		out = append(out, Candidate{Port: p, Name: "YesNAS admin page", Group: "YesNAS", Admin: true, TCP: true})
 	}
 	ssh := sshPort()
 	for _, c := range []Candidate{
-		{Port: ssh, Name: "SSH", Group: "Sharing services"},
-		{Port: 445, Name: "SMB file sharing", Group: "Sharing services"},
-		{Port: 2049, Name: "NFS file sharing", Group: "Sharing services"},
-		{Port: 21, Name: "FTP", Group: "Sharing services"},
-		{Port: 80, Name: "Website HTTP", Group: "Websites"},
-		{Port: 443, Name: "Website HTTPS", Group: "Websites"},
+		{Port: ssh, Name: "SSH", Group: "Sharing services", TCP: true},
+		{Port: 445, Name: "SMB file sharing", Group: "Sharing services", TCP: true},
+		{Port: 2049, Name: "NFS file sharing", Group: "Sharing services", TCP: true, UDP: true},
+		{Port: 21, Name: "FTP", Group: "Sharing services", TCP: true},
+		{Port: 80, Name: "Website HTTP", Group: "Websites", TCP: true},
+		{Port: 443, Name: "Website HTTPS", Group: "Websites", TCP: true},
 	} {
 		if on[strconv.Itoa(c.Port)] {
 			out = append(out, c)
@@ -100,10 +102,16 @@ func parseDockerPorts(text string) []Candidate {
 				continue
 			}
 			n, err := strconv.Atoi(host[strings.LastIndex(host, ":")+1:])
-			if err != nil || slices.ContainsFunc(out, func(c Candidate) bool { return c.Port == n }) {
+			if err != nil {
 				continue
 			}
-			out = append(out, Candidate{Port: n, Name: name, Group: "Containers"})
+			udp := strings.HasSuffix(p, "/udp")
+			if i := slices.IndexFunc(out, func(c Candidate) bool { return c.Port == n }); i >= 0 {
+				// the same port published again, as IPv6 or for the other protocol
+				out[i].TCP, out[i].UDP = out[i].TCP || !udp, out[i].UDP || udp
+				continue
+			}
+			out = append(out, Candidate{Port: n, Name: name, Group: "Containers", TCP: !udp, UDP: udp})
 		}
 	}
 	return out

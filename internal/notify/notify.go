@@ -223,8 +223,9 @@ func pick(cfg Config, e events.Event) (m Message, ok bool) {
 		m.Kind = "backup"
 		return m, bad && cfg.Events.Backup
 	case "Containers", "Virtual machines":
+		// only what went wrong by itself: forcing a VM off or deleting one from the web page is a warning in the log, not news to push
 		m.Kind = "apps"
-		return m, bad && cfg.Events.Apps
+		return m, bad && e.Actor == "" && cfg.Events.Apps
 	case "Remote access":
 		m.Kind = "remote"
 		return m, bad && cfg.Events.Remote

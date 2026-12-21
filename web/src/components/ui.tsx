@@ -349,7 +349,7 @@ export function UnderTitle({ className, children }: { className?: string; childr
 /** Card title bar: title + count/description, main button on the right; a divider line below */
 export function CardTitle({ title, meta, children }: { title: string; meta?: ReactNode; children?: ReactNode }) {
   return (
-    <div data-head className="flex min-h-[64px] flex-wrap items-center justify-between gap-3 border-b border-edge px-5 py-3 sm:flex-nowrap">
+    <div data-head className="card-pad flex flex-wrap items-center justify-between gap-3 border-b border-edge sm:flex-nowrap">
       <div className="flex min-w-0 items-baseline gap-2.5">
         <h2 data-name className="shrink-0 text-base font-medium">
           {title}
@@ -357,7 +357,7 @@ export function CardTitle({ title, meta, children }: { title: string; meta?: Rea
         {meta != null && <span className="truncate text-sm text-sub">{meta}</span>}
       </div>
       {children && (
-        <div data-acts className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap">
+        <div data-acts className="flex flex-wrap items-center gap-2 sm:-my-1.5 sm:shrink-0 sm:flex-nowrap">
           {children}
         </div>
       )}
@@ -366,10 +366,10 @@ export function CardTitle({ title, meta, children }: { title: string; meta?: Rea
 }
 
 /** Speed test running: three dots, the outer ones take turns hitting the middle one */
-export function Knock({ className }: { className?: string }) {
+export function Knock({ className, label = t`Testing speed…` }: { className?: string; label?: string }) {
   const dot = 'size-[5px] rounded-full bg-current'
   return (
-    <span role="status" aria-label={t`Testing speed…`} className={cn('inline-flex h-4 items-center gap-[2px] text-sub', className)}>
+    <span role="status" aria-label={label} className={cn('inline-flex h-4 items-center gap-[2px] text-sub', className)}>
       <span className={cn(dot, 'animate-[knock-l_1.2s_ease-in-out_infinite]')} />
       <span className={dot} />
       <span className={cn(dot, 'animate-[knock-r_1.2s_ease-in-out_infinite]')} />

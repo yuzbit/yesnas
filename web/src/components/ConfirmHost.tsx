@@ -4,6 +4,8 @@ import { useStore } from '../lib/store'
 import { Checkbox, Field, Input } from './form'
 import { Dialog } from './overlay'
 import { Button } from './ui'
+import { Icon } from './Icon'
+import { ICON } from './icons'
 import { useLast } from '../lib/hooks'
 import { cn } from '../lib/cn'
 import { t } from '../lib/i18n'
@@ -40,7 +42,16 @@ function ConfirmDialog() {
       open={!!req}
       onClose={() => close(false)}
       size="sm"
-      title={shown?.title}
+      title={
+        shown?.warn ? (
+          <span className="flex items-center gap-2.5">
+            <Icon d={ICON.alert} size={20} stroke={1.8} className="shrink-0 text-warn" />
+            {shown.title}
+          </span>
+        ) : (
+          shown?.title
+        )
+      }
       desc={shown?.desc}
       footer={
         <>
@@ -52,7 +63,18 @@ function ConfirmDialog() {
         </>
       }
     >
-      {shown?.items && (
+      {shown?.items && shown.tags && (
+        <ul className="mb-4 space-y-2">
+          {shown.items.map((it, i) => (
+            <li key={i} className="flex h-11 items-center gap-3 rounded-lg border border-edge bg-field pr-2 pl-3.5 text-sm">
+              <span className="min-w-0 flex-1 truncate">{it.name}</span>
+              {it.meta && <span className="shrink-0 rounded-md bg-tint/[0.08] px-2 py-0.5 font-mono text-xs tabular-nums text-ink-2">{it.meta}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {shown?.warn && <p className="mb-1 rounded-lg border border-warn/40 bg-warn/10 px-3.5 py-2.5 text-[13px] leading-5 text-warn">{shown.warn}</p>}
+      {shown?.items && !shown.tags && (
         <ul className="mb-5 divide-y divide-tint/[0.06] border-y border-tint/[0.06]">
           {shown.items.map((it, i) => (
             <li key={i} className="flex items-center gap-3 py-2.5 text-[13px]">

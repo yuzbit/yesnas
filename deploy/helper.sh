@@ -15,6 +15,9 @@ command -v rclone >/dev/null && command -v fusermount3 >/dev/null || need="$need
 # VM, only on supported CPUs
 [ ! -e /dev/kvm ] || { command -v qemu-system-x86_64 && command -v qemu-img && command -v swtpm && [ -e /usr/share/OVMF/OVMF_CODE_4M.fd ]; } >/dev/null || need="$need qemu-system-x86 qemu-utils ovmf swtpm"
 [ -z "$need" ] || { apt-get -q update && DEBIAN_FRONTEND=noninteractive apt-get -q -y install --no-install-recommends $need; }
+# Let the admin page use ports from 80 up, like 443, without running as root (the USB image sets the same)
+printf 'net.ipv4.ip_unprivileged_port_start = 80\n' > /etc/sysctl.d/60-yesnas-web.conf
+sysctl -q -p /etc/sysctl.d/60-yesnas-web.conf
 install -D -o root -g root -m 755 bin/yesnas-helper /usr/local/lib/yesnas/yesnas-helper
 [ ! -x bin/rclone ] || install -o root -g root -m 755 bin/rclone /usr/local/lib/yesnas/rclone
 sed "s/@UID@/$SUDO_UID/; s/@GID@/$SUDO_GID/" deploy/yesnas-helper.service > /etc/systemd/system/yesnas-helper.service

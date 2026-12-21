@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { confirm } from '../lib/confirm'
 import { attempt, failed, request } from '../lib/http'
 import { createStore, sleep } from '../lib/store'
@@ -23,6 +24,8 @@ export type System = {
   dnsAuto: boolean
   ssh: boolean
   sshPort: number
+  /** SSH allows only key sign-in */
+  sshKeys: boolean
   ftp: { installed: boolean; on: boolean; port: number; from: number; to: number; managed: boolean }
   updates: { packages: Package[]; checkedAt: number; auto: boolean; security: boolean; all: boolean; running: boolean; reboot: boolean }
   /** YesNAS's own version and online upgrade */
@@ -126,16 +129,39 @@ export async function joinWifi(iface: string, ssid: string, pass = '') {
 /** Full-page wait on restart or shutdown: up is still shutting down services, down has stopped and is starting, failed took too long to come back; off is shutting down, halted is powered off */
 export const restarting = createStore<{ since: number; state: 'up' | 'down' | 'failed' | 'off' | 'halted' } | null>(null)
 
-export async function power(kind: 'reboot' | 'shutdown') {
+/** A USB drive the NAS can start from once, at the next restart */
+export type Stick = { disk: string; name: string; size: number }
+
+/** USB drives to restart from, read again every few seconds so a drive shows up soon after it's plugged in */
+export function useSticks() {
+  const [list, setList] = useState<Stick[]>([])
+  useEffect(() => {
+    let on = true
+    const read = () => void request<Stick[] | null>(`${PATH}/sticks`).then((l) => on && setList(l ?? []), () => {})
+    read()
+    const id = setInterval(read, 5000)
+    return () => {
+      on = false
+      clearInterval(id)
+    }
+  }, [])
+  return list
+}
+
+/** With a stick, restarts from that USB drive once; the start after that is from the NAS's own drive again */
+export async function power(kind: 'reboot' | 'shutdown', stick?: Stick) {
   const restart = kind === 'reboot'
   const running = tasks
     .get()
     ?.filter((t) => t.state === 'run')
     .map((t) => t.name)
   const ok = await confirm({
-    title: restart ? t`Restart the NAS?` : t`Shut down the NAS?`,
+    title: stick ? t`Restart from the USB drive?` : restart ? t`Restart the NAS?` : t`Shut down the NAS?`,
     desc:
-      (restart ? t`All services will be down for a few minutes.` : t`After it shuts down, you'll need to press its power button to turn it back on.`) +
+      (stick
+        ? t`The NAS will start from ${stick.name || stick.disk} this one time. All services will be down. To start from the NAS's own drive again, remove the USB drive and restart.`
+        : restart
+          ? t`All services will be down for a few minutes.` : t`After it shuts down, you'll need to press its power button to turn it back on.`) +
       (running?.length ? t` In progress: ${running.join(t`, `)}.` : ''),
     confirmText: restart ? t`Restart` : t`Shut down`,
     danger: true,
@@ -143,7 +169,7 @@ export async function power(kind: 'reboot' | 'shutdown') {
   })
   if (!ok) return
   try {
-    await request(`${PATH}/${kind}`, 'POST', {})
+    await request(`${PATH}/${stick ? 'usb-boot' : kind}`, 'POST', stick ? { value: stick.disk } : {})
   } catch (e) {
     return failed(e)
   }

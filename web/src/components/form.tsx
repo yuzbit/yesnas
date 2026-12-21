@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { Highlight } from './Highlight'
 import { cn } from '../lib/cn'
 import { Icon } from './Icon'
 import { ICON } from './icons'
@@ -357,8 +358,10 @@ export function Select<T extends string>({
                   className={cn('flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px] text-ink', i === active && 'bg-tint/[0.06]')}
                 >
                   <span className="flex size-3.5 shrink-0 items-center justify-center text-accent">{on && <Icon d={ICON.check} size={13} stroke={2.6} />}</span>
-                  <span className={cn('min-w-0 truncate', on && 'font-medium', mono && 'font-mono')}>{o.name}</span>
-                  <span className="min-w-0 flex-1 truncate text-xs text-sub">{o.sub}</span>
+                  <span className={cn('min-w-0 truncate', on && 'font-medium', mono && 'font-mono')}>
+                    <Highlight text={o.name} q={words} />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-xs text-sub">{o.sub && <Highlight text={o.sub} q={words} />}</span>
                   {o.hint && <span className="shrink-0 font-mono text-[11px] text-mute">{o.hint}</span>}
                 </div>
               </div>

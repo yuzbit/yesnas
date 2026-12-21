@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"strings"
@@ -21,6 +22,8 @@ type gateway interface {
 }
 
 const lease = 3600
+
+var errInUse = errors.New("in use on the router")
 
 // findGateway looks for a UPnP-capable router on the LAN.
 var findGateway = func(ctx context.Context) (gateway, error) {
@@ -52,9 +55,39 @@ func asGateways[T gateway](l []T) (out []gateway) {
 	return out
 }
 
+// openPorts opens a port on the router for each protocol asked for
+func openPorts(ctx context.Context, g gateway, self string, port int, tcp, udp bool) error {
+	if tcp {
+		if err := openPort(ctx, g, self, port); err != nil {
+			return err
+		}
+	}
+	if udp {
+		return openProto(ctx, g, self, port, "UDP")
+	}
+	return nil
+}
+
+// closePort takes the mappings of a port away for the protocols asked for; false when the router kept one
+func closePort(ctx context.Context, g gateway, port int, tcp, udp bool) bool {
+	ok := true
+	for proto, on := range map[string]bool{"TCP": tcp, "UDP": udp} {
+		if on {
+			if e := g.DeletePortMappingCtx(ctx, "", uint16(port), proto); e != nil && !strings.Contains(e.Error(), "714") {
+				ok = false
+			}
+		}
+	}
+	return ok
+}
+
 func openPort(ctx context.Context, g gateway, self string, port int) error {
+	return openProto(ctx, g, self, port, "TCP")
+}
+
+func openProto(ctx context.Context, g gateway, self string, port int, proto string) error {
 	add := func(life uint32) error {
-		return g.AddPortMappingCtx(ctx, "", uint16(port), "TCP", uint16(port), self, true, "YesNAS", life)
+		return g.AddPortMappingCtx(ctx, "", uint16(port), proto, uint16(port), self, true, "YesNAS", life)
 	}
 	err := add(lease)
 	if err != nil && strings.Contains(err.Error(), "725") { // only permanent mappings are supported
@@ -65,10 +98,10 @@ func openPort(ctx context.Context, g gateway, self string, port int) error {
 	}
 	slog.Warn("upnp", "client", self, "port", port, "err", err)
 	switch {
-	case strings.Contains(err.Error(), "718"):
-		return errors.New("The router has already given this port to another device. Use a different HTTPS port.")
-	case strings.Contains(err.Error(), "729"):
-		return errors.New("The router itself uses this port. Use a different HTTPS port.")
+	case strings.Contains(err.Error(), "718"), strings.Contains(err.Error(), "729"): // by another device, or by the router itself
+		return errInUse
+	case strings.Contains(err.Error(), "606") && port < 1024: // most routers refuse ports below 1024 over UPnP
+		return fmt.Errorf("The router doesn't allow opening ports below 1024 automatically. Use a different port, or forward %d by hand in your router.", port)
 	case strings.Contains(err.Error(), "606"):
 		return errors.New("The router doesn't allow opening ports automatically")
 	}

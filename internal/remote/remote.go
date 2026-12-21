@@ -47,6 +47,7 @@ type config struct {
 	UPnP   bool  `json:"upnp"`
 	Mapped int   `json:"mapped"` // ports currently open, to be taken back when closing or changing the port
 	Extra  []int `json:"extra"`  // ports opened together with "ports reachable from the internet"
+	UDP    []int `json:"udp"`    // of those, the ones opened for UDP too; another program's UDP mapping of a port is left alone
 }
 
 type Status struct {
@@ -82,15 +83,19 @@ type Recorder interface {
 }
 
 type Service struct {
-	store  *settings.Store
-	rec    Recorder
-	port   func() int   // HTTPS port, 0 if not started
-	Ports  func() []int // ports reachable from the internet; when UPnP is on they are also opened on the router
-	My     *My
-	Inside func() string // LAN address
-	tunnel *tunnel
-	wake   chan struct{}
-	ctx    context.Context
+	store *settings.Store
+	rec   Recorder
+	port  func() int   // HTTPS port, 0 if not started
+	Ports func() []int // ports reachable from the internet; when UPnP is on they are also opened on the router
+	// Protos tells which protocols the router passes on to such a port; nil means TCP only
+	Protos func(port int) (tcp, udp bool)
+	// AdminOpen tells whether the admin page is reachable from the internet; only then does UPnP open its port. nil means yes
+	AdminOpen func() bool
+	My        *My
+	Inside    func() string // LAN address
+	tunnel    *tunnel
+	wake      chan struct{}
+	ctx       context.Context
 
 	change sync.Mutex // change one item at a time
 	mu     sync.Mutex
@@ -238,6 +243,12 @@ func (s *Service) refresh(ctx context.Context) {
 	c := s.config()
 	if c.UPnP || c.Mapped != 0 || len(c.Extra) > 0 {
 		s.mapPort(ctx)
+	} else { // the page shows the public IP even when no port is opened
+		ask, cancel := context.WithTimeout(ctx, 10*time.Second)
+		if g, err := findGateway(ask); err == nil {
+			s.sawWAN(ask, g)
+		}
+		cancel()
 	}
 	if !c.DDNS.Enabled {
 		return
@@ -276,9 +287,46 @@ func (s *Service) refresh(ctx context.Context) {
 	}
 }
 
+// mapsAdmin tells whether UPnP should open the admin page port.
+func (s *Service) mapsAdmin() bool {
+	return s.AdminOpen == nil || s.AdminOpen()
+}
+
+// tryPort opens a port on the router once, so the switch turns on only when that works:
+// the admin page port, or the first port open to the internet when the admin page is closed to it.
+func (s *Service) tryPort(ctx context.Context) error {
+	port := s.port()
+	if !s.mapsAdmin() { // the admin page stays closed: try the first port that is open to the internet instead
+		port = 0
+		if s.Ports != nil {
+			if ps := s.Ports(); len(ps) > 0 {
+				port = ps[0]
+			}
+		}
+	} else if port == 0 {
+		return errors.New("HTTPS isn't running")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	g, err := findGateway(ctx)
+	if err != nil {
+		return err
+	}
+	if port == 0 { // nothing to open yet; the router answers
+		return nil
+	}
+	if err := openPort(ctx, g, g.GetServiceClient().LocalAddr().String(), port); err != nil {
+		if errors.Is(err, errInUse) {
+			return fmt.Errorf("Port %d is in use. Use a different port.", port)
+		}
+		return err
+	}
+	return nil
+}
+
 func (s *Service) mapPort(ctx context.Context) {
-	c, port := s.config(), s.port()
-	if !c.UPnP {
+	c, port, admin := s.config(), s.port(), s.mapsAdmin()
+	if !c.UPnP || !admin {
 		port = 0
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -294,6 +342,7 @@ func (s *Service) mapPort(ctx context.Context) {
 	g, err := findGateway(ctx)
 	open := 0
 	extra, mapped, failed := []int{}, slices.Clone(c.Extra), []string{}
+	udps := slices.Clone(c.UDP)
 	if err == nil {
 		self := g.GetServiceClient().LocalAddr().String()
 		mapped = nil
@@ -301,13 +350,23 @@ func (s *Service) mapPort(ctx context.Context) {
 			if slices.Contains(want, p) {
 				continue
 			}
-			if e := g.DeletePortMappingCtx(ctx, "", uint16(p), "TCP"); e != nil && !strings.Contains(e.Error(), "714") {
+			if !closePort(ctx, g, p, true, slices.Contains(c.UDP, p)) {
 				mapped = append(mapped, p) // not taken back; try again next time
 			}
 		}
+		udps = nil
 		for _, p := range want {
-			if e := openPort(ctx, g, self, p); e != nil {
-				failed = append(failed, fmt.Sprintf("%d %s", p, strings.TrimSuffix(e.Error(), " Use a different HTTPS port.")))
+			tcp, udp := true, false
+			if s.Protos != nil {
+				tcp, udp = s.Protos(p)
+			}
+			// a protocol no longer wanted: TCP is this program's to take back; UDP only when this program opened it
+			closePort(ctx, g, p, !tcp && slices.Contains(c.Extra, p), !udp && slices.Contains(c.UDP, p))
+			if udp {
+				udps = append(udps, p)
+			}
+			if e := openPorts(ctx, g, self, p, tcp, udp); e != nil {
+				failed = append(failed, fmt.Sprintf("%d %s", p, e))
 				continue
 			}
 			extra = append(extra, p)
@@ -327,8 +386,10 @@ func (s *Service) mapPort(ctx context.Context) {
 		if port != 0 && err == nil {
 			if err = openPort(ctx, g, g.GetServiceClient().LocalAddr().String(), port); err == nil {
 				open = port
+			} else if errors.Is(err, errInUse) {
+				err = fmt.Errorf("Port %d is in use. Use a different port.", port)
 			}
-		} else if c.UPnP && port == 0 {
+		} else if c.UPnP && admin && port == 0 {
 			err = errors.New("HTTPS isn't running")
 		}
 	} else {
@@ -347,8 +408,9 @@ func (s *Service) mapPort(ctx context.Context) {
 	s.st.UPnP.Extra, s.st.UPnP.Failed = extra, strings.Join(failed, "; ") // translated when displayed
 	slices.Sort(mapped)
 	mapped = slices.Compact(mapped)
-	if s.cfg.Mapped != open || !slices.Equal(s.cfg.Extra, mapped) {
-		s.cfg.Mapped, s.cfg.Extra = open, mapped
+	slices.Sort(udps)
+	if s.cfg.Mapped != open || !slices.Equal(s.cfg.Extra, mapped) || !slices.Equal(s.cfg.UDP, udps) {
+		s.cfg.Mapped, s.cfg.Extra, s.cfg.UDP = open, mapped, udps
 		if err := s.store.Save(context.WithoutCancel(ctx), key, s.cfg); err != nil {
 			slog.Error("save remote", "err", err)
 		}
@@ -521,6 +583,11 @@ func (s *Service) save(ctx context.Context, action string, b []byte) error {
 		if action == "tunnel" {
 			next.Tunnel, note = on.On, "Turned "+word+" the Tailscale tunnel"
 		} else {
+			if on.On && !next.UPnP {
+				if err := s.tryPort(ctx); err != nil { // the switch stays off when the router won't open the port
+					return err
+				}
+			}
 			next.UPnP, note = on.On, "Turned "+word+" UPnP port mapping"
 		}
 	case "my":

@@ -2,7 +2,9 @@ import { useCan } from '../api/access'
 import { orderUpload } from '../api/appUploads'
 import { saveAi } from '../api/search'
 import type { Task, When } from '../api/types'
-import { setUpload, uploading, type Uploading } from '../api/upload'
+import { cancelUpload, setUpload, uploading, type Uploading } from '../api/upload'
+import { removeTask } from '../api/tasks'
+import { confirm } from '../lib/confirm'
 import { cn } from '../lib/cn'
 import { attempt, request } from '../lib/http'
 import { clock, dayOf, real } from '../lib/clock'
@@ -12,7 +14,7 @@ import { useStore } from '../lib/store'
 import { Select } from './form'
 import { Icon } from './Icon'
 import { ICON } from './icons'
-import { IconButton } from './ui'
+import { Button, IconButton } from './ui'
 import { t } from '../lib/i18n'
 
 export const WHEN: { id: When; name: string; desc: string; icon: string }[] = [
@@ -105,6 +107,29 @@ export function TaskPause({ task, round }: { task: Task; round?: boolean }) {
       onClick={() => c.save({ off: !c.off })}
       className={round ? 'size-11! rounded-full! bg-track text-ink!' : ''}
     />
+  )
+}
+
+/** Stop a running task and delete it, with what it hasn't finished; shows nothing for tasks that can't be stopped halfway */
+export function TaskDelete({ task, button }: { task: Task; button?: boolean }) {
+  const upload = task.source === 'Upload' && !!task.ref
+  if (task.state !== 'run' || !(task.del || task.app || upload)) return null
+  const go = async () => {
+    const ok = await confirm({
+      title: t`Delete ${task.name}?`,
+      desc: upload || task.app ? t`It stops now. Unfinished files are deleted; files already uploaded are kept.` : t`It stops now. What hasn't finished is deleted; what is already done is kept.`,
+      confirmText: t`Delete`,
+      danger: true,
+    })
+    if (!ok) return
+    if (task.app) orderUpload(task.app, 'cancel')
+    else if (upload) void cancelUpload(task.ref!)
+    else void removeTask(task.id)
+  }
+  return button ? (
+    <Button onClick={() => void go()}>{t`Delete task`}</Button>
+  ) : (
+    <IconButton size="sm" label={t`Stop and delete ${task.name}`} d={ICON.trash} onClick={() => void go()} />
   )
 }
 

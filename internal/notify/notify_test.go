@@ -14,23 +14,29 @@ import (
 func TestPick(t *testing.T) {
 	var cfg Config
 	cfg.Events.Login, cfg.Events.Backup = true, true
+	cfg.Events.Apps = true
 	for _, c := range []struct {
 		level       events.Level
 		source, msg string
 		ok, urgent  bool
+		actor       string
 	}{
-		{events.Error, "Storage", "Pool a has a failed or missing drive. Replace it soon.", true, true},
-		{events.Warn, "Storage", "a is running out of space (over 90% used)", false, false},
-		{events.Info, "Accounts", "dj signed in to SSH from 1.2.3.4", true, false},
-		{events.OK, "Accounts", "Created admin dj", false, false},
-		{events.Info, "System", "3 system updates are available", false, false},
-		{events.Error, "Containers", "x", false, false},
-		{events.Info, "Backup", "Started backing up Photos", true, false},
-		{events.OK, "Backup", "Photos → Pool 2 complete · Incremental 1.2 GB", true, false},
-		{events.Error, "Backup", "Photos → Pool 2 failed: Stopped", true, false},
-		{events.Info, "Backup", "Created task Photos", false, false},
+		{events.Error, "Storage", "Pool a has a failed or missing drive. Replace it soon.", true, true, ""},
+		{events.Warn, "Storage", "a is running out of space (over 90% used)", false, false, ""},
+		{events.Info, "Accounts", "dj signed in to SSH from 1.2.3.4", true, false, ""},
+		{events.OK, "Accounts", "Created admin dj", false, false, ""},
+		{events.Info, "System", "3 system updates are available", false, false, ""},
+		{events.Error, "Containers", "x", true, false, ""},
+		{events.Info, "Backup", "Started backing up Photos", true, false, ""},
+		{events.OK, "Backup", "Photos → Pool 2 complete · Incremental 1.2 GB", true, false, ""},
+		{events.Error, "Backup", "Photos → Pool 2 failed: Stopped", true, false, ""},
+		{events.Info, "Backup", "Created task Photos", false, false, ""},
+		{events.Error, "Virtual machines", "Windows didn't start automatically: x", true, false, ""},
+		{events.Warn, "Virtual machines", "Forced Windows to power off", false, false, "admin"},
+		{events.Warn, "Virtual machines", "Deleted VM Windows", false, false, "admin"},
+		{events.Warn, "Containers", "web exited unexpectedly (code 1)", true, false, ""},
 	} {
-		m, ok := pick(cfg, events.Event{Level: c.level, Source: c.source, Message: c.msg})
+		m, ok := pick(cfg, events.Event{Level: c.level, Source: c.source, Message: c.msg, Actor: c.actor})
 		if ok != c.ok || ok && m.Urgent != c.urgent {
 			t.Errorf("%+v: %v %+v", c, ok, m)
 		}

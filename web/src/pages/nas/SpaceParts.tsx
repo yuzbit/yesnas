@@ -1,13 +1,11 @@
 import { KIND_ICON, kindOf } from '../../api/files'
 import { useState } from 'react'
 import type { Item, Root } from '../../api/space'
-import { byKind } from '../../api/usage'
 import { Icon } from '../../components/Icon'
 import { ICON } from '../../components/icons'
 import { cn } from '../../lib/cn'
 import { t } from '../../lib/i18n'
 import { disk, bytes } from '../../lib/format'
-import { UsageBar } from './StorageCard'
 
 /** Rows in a list before the rest is folded away, so the cards stay a moderate height without scrolling inside */
 export const MOST = 10
@@ -26,28 +24,6 @@ export const fileLink = (p: string) => `${folderLink(parentOf(p))}&file=${encode
 function idle(mod?: string) {
   const y = (Date.now() - (mod ? Date.parse(mod) : NaN)) / YEAR
   return y >= 1 ? t`Unchanged for ${Math.floor(y)} years` : ''
-}
-
-/** How much each kind of file takes in one storage */
-export function Overview({ root }: { root: Root }) {
-  const segs = byKind(root.kinds, root.used, !!root.system)
-  if (!segs?.length) return null
-  return (
-    <>
-      <UsageBar segs={segs} cap={root.used + root.free} />
-      <ul className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 md:grid-cols-4">
-        {[...segs]
-          .sort((a, b) => b.n - a.n)
-          .map((s) => (
-            <li key={s.label} className="flex items-center gap-2 text-xs">
-              <span className={cn('size-2 shrink-0 rounded-full', s.cls)} />
-              <span className="min-w-0 flex-1 truncate text-sub">{s.label}</span>
-              <span className="tabular-nums md:mr-6">{disk(s.n)}</span>
-            </li>
-          ))}
-      </ul>
-    </>
-  )
 }
 
 /** Folders and large files one level below a folder */

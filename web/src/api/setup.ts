@@ -1,5 +1,6 @@
 import { request } from '../lib/http'
-import { createStore } from '../lib/store'
+import { createStore, useStore } from '../lib/store'
+import { ownIcons } from '../lib/catalog'
 import { account } from './auth'
 import type { Disk, Pool } from './types'
 
@@ -35,8 +36,36 @@ export const wizard = createStore<'' | 'open' | 'closed'>('')
 export const setupInfo = () => request<SetupInfo>(account.get()?.name ? '/api/v1/setup/info' : '/api/v1/auth/wizard')
 export const startSetup = (c: Choice) => request('/api/v1/setup', 'POST', c)
 /** An app offered on first run, as the release center lists it; name and desc are by language, art is SVG paths on a 48×48 grid */
-export type FirstApp = { id: string; name: Record<string, string>; desc: Record<string, string>; size: string; art: string[] }
+export type FirstApp = { id: string; name: Record<string, string>; desc: Record<string, string>; size: string; art: string[]; state?: 'installing' | 'installed' }
 export const firstApps = () => request<FirstApp[]>('/api/v1/setup/apps')
+/** Their icons: the app's own logo when it serves one, otherwise its art, light lines for the dark icon tile */
+export const ownIconsLoaded = createStore(0)
+let asked = false
+export function useOwnIcons() {
+  useStore(ownIconsLoaded)
+  if (!asked) {
+    asked = true
+    void firstApps().then(async (list) => {
+      await Promise.all(list.map(async (a) => (ownIcons[a.id] = (await logoOf(a.id)) ?? artIcon(a.art))))
+      ownIconsLoaded.set(ownIconsLoaded.get() + 1)
+    }, () => (asked = false))
+  }
+}
+
+const svgUrl = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`
+const artIcon = (art: string[]) =>
+  svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${art.map((d) => `<path d="${d.replace(/"/g, '')}"/>`).join('')}</svg>`)
+
+/** The logo an installed app serves itself; one drawn for both light and dark pages is shown in its dark look, as the tile is dark */
+async function logoOf(id: string) {
+  const r = await fetch(`/apps/${id}/favicon.svg`).catch(() => null)
+  if (!r?.ok || !r.headers.get('content-type')?.includes('svg')) return undefined
+  const svg = await r.text()
+  return /<svg[\s>]/.test(svg) && !/<script|\son\w+=/i.test(svg) ? svgUrl(svg.replace(/@media\s*\(\s*prefers-color-scheme:\s*dark\s*\)/g, '@media all')) : undefined
+}
+
+/** Install one of them after setup, from the App Store, in the background */
+export const addFirstApp = (id: string) => request(`/api/v1/setup/apps/${id}`, 'POST')
 /** Installed in the background once the system runs from where it is set up to */
 export const pickApps = (apps: string[], lang: string) => request('/api/v1/setup/apps', 'POST', { apps, lang })
 export const setupJob = () => request<SetupJob>('/api/v1/setup')

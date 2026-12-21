@@ -17,3 +17,5 @@ const notWide = matchMedia('(width < 64rem)')
 const watchWide = (on: () => void) => (notWide.addEventListener('change', on), () => notWide.removeEventListener('change', on))
 /** Screens narrower than a desktop (phones, tablets): the sidebar is collapsed */
 export const useNarrow = () => useSyncExternalStore(watchWide, () => notWide.matches)
+/** Safari on a Mac (Chrome, Edge and others also say Safari in their user agent) */
+export const isSafari = () => /^((?!chrome|chromium|crios|edg|android).)*safari/i.test(navigator.userAgent)

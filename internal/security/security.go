@@ -48,13 +48,14 @@ type state struct {
 	Strikes   []Ban               `json:"strikes"` // bans in the last day, used to tell repeat offenders
 	Incidents []Incident          `json:"incidents"`
 	Check     *Report             `json:"check,omitempty"`
-	Outside   bool                `json:"outside"`        // the internet can only reach the ports in Open
-	Open      []int               `json:"open"`           // nil means never set
-	NoAdmin   bool                `json:"noAdmin"`        // the internet cannot reach the admin page; reachable by default
-	Monitor   bool                `json:"monitor"`        // intrusion monitoring
-	Base      *Base               `json:"base,omitempty"` // approved state
-	Alerts    []Alert             `json:"alerts"`         // changes waiting for the user to confirm
-	Places    map[string][]string `json:"places"`         // user → internet locations they have logged in from
+	Open      []int               `json:"open"`            // the only ports the internet can reach; nil means never set
+	UDP       []int               `json:"udp,omitempty"`   // of those, the ones the router also passes UDP to
+	NoTCP     []int               `json:"noTcp,omitempty"` // of those, the ones the router passes no TCP to: UDP only
+	NoAdmin   bool                `json:"noAdmin"`         // the internet cannot reach the admin page; reachable by default
+	Monitor   bool                `json:"monitor"`         // intrusion monitoring
+	Base      *Base               `json:"base,omitempty"`  // approved state
+	Alerts    []Alert             `json:"alerts"`          // changes waiting for the user to confirm
+	Places    map[string][]string `json:"places"`          // user → internet locations they have logged in from
 	Virus     Virus               `json:"virus"`
 	Shut      []int               `json:"shut"` // blocked ports
 }
@@ -93,6 +94,7 @@ type Service struct {
 	watch  *watcher
 	rescan chan struct{}
 	last   *Snapshot // result of the latest intrusion monitoring
+	closed bool      // the firewall limits the internet to the allowed ports
 	av     avRun
 }
 
@@ -141,14 +143,9 @@ func (s *Service) Run(ctx context.Context) error {
 			slog.Warn("restore ban", "ip", b.IP, "err", err)
 		}
 	}
-	s.mu.Lock()
-	out, open := s.st.Outside, slices.Clone(s.st.Open)
-	s.mu.Unlock()
-	if out {
-		if err := setOutside(ctx, true, s.withAdmin(open)); err != nil {
-			slog.Warn("restore outside", "err", err)
-			s.rec.Record(events.Error, source, "Couldn't restore the remote access restriction after startup: "+err.Error())
-		}
+	if err := s.restrict(ctx); err != nil {
+		slog.Warn("restrict internet access", "err", err)
+		s.rec.Record(events.Error, source, "Couldn't restore the remote access restriction after startup: "+err.Error())
 	}
 	s.mu.Lock()
 	shut := slices.Clone(s.st.Shut)
@@ -166,6 +163,10 @@ func (s *Service) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 		case <-time.After(time.Minute):
+			// the admin page may not have had its HTTPS port yet at startup
+			if err := s.restrict(ctx); err != nil {
+				slog.Warn("restrict internet access", "err", err)
+			}
 			s.mu.Lock()
 			had := s.st.Check != nil
 			s.mu.Unlock()
@@ -183,6 +184,10 @@ func (s *Service) Run(ctx context.Context) error {
 			return nil
 		case <-tick.C:
 			s.prune()
+			// puts it back if it couldn't be set at startup or something cleared the firewall
+			if err := s.restrict(ctx); err != nil {
+				slog.Warn("restrict internet access", "err", err)
+			}
 		case <-s.wake:
 			s.mu.Lock()
 			on := s.st.Ransom
@@ -318,8 +323,9 @@ type view struct {
 	Check     *Report    `json:"check"`
 	Watching  bool       `json:"watching"` // ransomware monitoring is running
 	Problem   string     `json:"problem,omitempty"`
-	Outside   bool       `json:"outside"`
 	Open      []int      `json:"open"`
+	UDP       []int      `json:"udp"`
+	NoTCP     []int      `json:"noTcp"`
 	Admin     int        `json:"admin"`   // HTTPS port of the admin page
 	AdminOn   bool       `json:"adminOn"` // the internet can reach the admin page
 	Monitor   bool       `json:"monitor"`
@@ -340,7 +346,7 @@ func (s *Service) locked() view {
 	s.prune()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v := view{Ransom: s.st.Ransom, Bans: slices.Clone(s.st.Bans), Incidents: []Incident{}, Check: s.st.Check, Watching: s.watch != nil, Outside: s.st.Outside, Open: s.st.Open, Admin: s.Admin(), AdminOn: !s.st.NoAdmin, Monitor: s.st.Monitor, Alerts: slices.Clone(s.st.Alerts)}
+	v := view{Ransom: s.st.Ransom, Bans: slices.Clone(s.st.Bans), Incidents: []Incident{}, Check: s.st.Check, Watching: s.watch != nil, Open: s.st.Open, UDP: orEmpty(s.st.UDP), NoTCP: orEmpty(s.st.NoTCP), Admin: s.Admin(), AdminOn: !s.st.NoAdmin, Monitor: s.st.Monitor, Alerts: slices.Clone(s.st.Alerts)}
 	if v.Alerts == nil {
 		v.Alerts = []Alert{}
 	}
@@ -418,24 +424,31 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("PUT /api/v1/security/outside", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			On    bool
 			Ports []int
+			UDP   []int // of Ports, the ones the router also passes UDP to
+			NoTCP []int // of Ports, the ones it passes only UDP to
 			Admin *bool // nil means no change
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
 			httpx.Fail(w, http.StatusBadRequest, "Invalid request")
 			return
 		}
-		if in.On && public(visitor(r)) {
-			httpx.Fail(w, http.StatusConflict, "You're connected from the internet, so turning this on may cut you off. Turn it on from your local network or through Tailscale")
+		if public(visitor(r)) {
+			httpx.Fail(w, http.StatusConflict, "You're connected from the internet, so changing this may cut you off. Change it from your local network or through Tailscale")
 			return
 		}
 		adminNote := ""
+		undo := func() {}
 		if in.Admin != nil {
 			s.mu.Lock()
 			was := !s.st.NoAdmin
 			s.st.NoAdmin = !*in.Admin
 			s.mu.Unlock()
+			undo = func() {
+				s.mu.Lock()
+				s.st.NoAdmin = !was
+				s.mu.Unlock()
+			}
 			if was != *in.Admin {
 				if *in.Admin {
 					adminNote = "Allowed opening the admin page from the internet"
@@ -444,7 +457,15 @@ func (s *Service) Routes(mux *http.ServeMux) {
 				}
 			}
 		}
-		if err := s.saveOutside(context.WithoutCancel(r.Context()), in.On, in.Ports); err != nil {
+		for _, p := range in.NoTCP {
+			if !slices.Contains(in.UDP, p) {
+				undo()
+				httpx.Fail(w, http.StatusBadRequest, "Pick TCP, UDP or both for each port")
+				return
+			}
+		}
+		if err := s.saveOutside(context.WithoutCancel(r.Context()), in.Ports, in.UDP, in.NoTCP); err != nil {
+			undo()
 			httpx.Fail(w, http.StatusConflict, err.Error())
 			return
 		}
@@ -622,6 +643,13 @@ func (s *Service) Ports() []int {
 	return slices.Clone(s.st.Open)
 }
 
+// AdminOpen tells whether the admin page is reachable from the internet.
+func (s *Service) AdminOpen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.st.NoAdmin
+}
+
 // withAdmin adds the HTTPS port of the admin page: it is what remote access to the admin page (DDNS) uses, and it follows when the port changes.
 func (s *Service) withAdmin(ports []int) []int {
 	out := slices.Clone(ports)
@@ -634,40 +662,74 @@ func (s *Service) withAdmin(ports []int) []int {
 	return out
 }
 
-// AdminChanged is called after the admin page changes its port: when the internet is restricted, the new port is opened again.
+// AdminChanged is called after the admin page changes its port, so the new port is opened.
 func (s *Service) AdminChanged(ctx context.Context) {
-	s.mu.Lock()
-	on, open := s.st.Outside, slices.Clone(s.st.Open)
-	s.mu.Unlock()
-	if !on {
-		return
-	}
-	if err := setOutside(ctx, true, s.withAdmin(open)); err != nil {
+	if err := s.restrict(ctx); err != nil {
 		s.rec.Record(events.Error, source, "Couldn't allow the new admin page port: "+err.Error())
 	}
 }
 
-func setOutside(ctx context.Context, on bool, ports []int) error {
+// restrict makes the firewall match the settings: the internet always reaches only the ports allowed, there is no switch.
+func (s *Service) restrict(ctx context.Context) error {
+	open := s.Ports()
+	if open == nil { // never set: the website ports, even if nothing listens on them yet
+		open = []int{80, 443}
+	}
+	err := setOutside(ctx, s.withAdmin(open))
+	s.mu.Lock()
+	s.closed = err == nil
+	s.mu.Unlock()
+	return err
+}
+
+func setOutside(ctx context.Context, ports []int) error {
 	if !storage.HelperReady(ctx) {
 		return errors.New("The system helper needs an update: " + storage.SetupCommand())
 	}
-	body, _ := json.Marshal(map[string]any{"on": on, "ports": ports})
+	body, _ := json.Marshal(map[string]any{"on": true, "ports": ports})
 	_, err := storage.CallHelper(ctx, "system/outside", body)
 	return err
 }
 
-func (s *Service) saveOutside(ctx context.Context, on bool, ports []int) error {
+// Protos tells which protocols the router passes on to a port reachable from the internet: TCP unless set otherwise.
+// The firewall on this NAS lets both in for every such port.
+func (s *Service) Protos(port int) (tcp, udp bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !slices.Contains(s.st.NoTCP, port), slices.Contains(s.st.UDP, port)
+}
+
+func orEmpty(l []int) []int {
+	if l == nil {
+		return []int{}
+	}
+	return slices.Clone(l)
+}
+
+// within keeps the ports of l that are in ports, sorted, once each
+func within(l, ports []int) []int {
+	out := []int{}
+	for _, p := range l {
+		if slices.Contains(ports, p) && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (s *Service) saveOutside(ctx context.Context, ports, udp, noTCP []int) error {
 	if ports == nil {
 		ports = []int{}
 	}
 	slices.Sort(ports)
 	ports = slices.Compact(ports)
-	if err := setOutside(ctx, on, s.withAdmin(ports)); err != nil {
+	udp, noTCP = within(udp, ports), within(noTCP, ports)
+	if err := setOutside(ctx, s.withAdmin(ports)); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	was := s.st.Outside
-	s.st.Outside, s.st.Open = on, ports
+	s.st.Open, s.st.UDP, s.st.NoTCP, s.closed = ports, udp, noTCP, true
 	s.mu.Unlock()
 	s.save(ctx)
 	if s.OnPorts != nil {
@@ -677,14 +739,7 @@ func (s *Service) saveOutside(ctx context.Context, on bool, ports []int) error {
 	for i, p := range ports {
 		list[i] = strconv.Itoa(p)
 	}
-	switch {
-	case on && !was:
-		s.rec.Record(events.Info, source, "Restricted remote access to these ports: "+orNone(list))
-	case on:
-		s.rec.Record(events.Info, source, "Changed the ports reachable from the internet to: "+orNone(list))
-	case was:
-		s.rec.Record(events.Warn, source, "Removed the remote access restriction")
-	}
+	s.rec.Record(events.Info, source, "Changed the ports reachable from the internet to: "+orNone(list))
 	return nil
 }
 

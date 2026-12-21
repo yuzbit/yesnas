@@ -281,7 +281,7 @@ export function Sheet({
         tabIndex={-1}
         style={{ width: `min(${width}px, 100vw)` }}
         className={cn(
-          'absolute outline-none inset-y-0 right-0 flex flex-col border-tint/[0.08] bg-canvas md:border-l md:bg-card/90 md:backdrop-blur-3xl md:backdrop-saturate-[.3] shadow-2xl shadow-black/60',
+          'sheet absolute outline-none inset-y-0 right-0 flex flex-col border-tint/[0.08] bg-canvas md:border-l md:bg-card/90 md:backdrop-blur-3xl md:backdrop-saturate-[.3] shadow-2xl shadow-black/60',
           leaving ? 'animate-sheet-out' : 'animate-sheet-in',
         )}
       >

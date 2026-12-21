@@ -8,9 +8,11 @@ import App, { preload } from './App.tsx'
 import { restore } from './lib/snapshot'
 import { followLinks } from './lib/router'
 import { watchErrors } from './lib/report'
+import { cutTips } from './lib/cutTips'
 
 watchErrors()
 followLinks()
+cutTips()
 // fetch login state and the current page's code at the same time, not one after the other
 void loadAccount()
 const page = preload().catch(() => {}) // on failure the page shows a notice

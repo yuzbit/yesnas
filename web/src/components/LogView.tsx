@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Highlight } from './Highlight'
 import { cn } from '../lib/cn'
 import { saveFile } from '../lib/save'
 import { hms } from '../lib/format'
@@ -13,26 +14,6 @@ type Level = 'all' | 'warn' | 'error'
 
 const levelOf = (s: string) => (/\b(ERROR|FATAL|PANIC)\b|\bfailed\b/i.test(s) ? 'error' : /\bWARN(ING)?\b/i.test(s) ? 'warn' : 'info')
 const TONE = { error: 'text-red-300', warn: 'text-orange-300', info: 'text-ink-2' }
-
-/** Keyword highlight (case-insensitive) */
-export function Highlight({ text, q }: { text: string; q: string }) {
-  const needle = q.trim().toLowerCase()
-  if (!needle) return <>{text}</>
-  const out: ReactNode[] = []
-  const lower = text.toLowerCase()
-  let i = 0
-  for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, i)) {
-    out.push(
-      text.slice(i, at),
-      <mark key={at} className="rounded-[2px] bg-warn/35 text-ink">
-        {text.slice(at, at + needle.length)}
-      </mark>,
-    )
-    i = at + needle.length
-  }
-  out.push(text.slice(i))
-  return <>{out}</>
-}
 
 /**
  * Log viewer: keyword search + level filter + follow scroll + download.

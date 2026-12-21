@@ -3,12 +3,12 @@ import { host } from '../../../api/live'
 import { useStore } from '../../../lib/store'
 import { renameDevice } from './rename'
 import { probeIp, saveNetwork, type Iface } from '../../../api/system'
-import { SettingRow, SettingsPanel } from '../../../components/Settings'
+import { DialogRow, NavRow, SettingsPanel } from '../../../components/Settings'
 import { Field, Input, Segmented } from '../../../components/form'
 import { Dialog } from '../../../components/overlay'
-import { Button, Callout, DialogActions, Dot, Spinner, Toggle } from '../../../components/ui'
+import { Button, Callout, DialogActions, Spinner, Toggle } from '../../../components/ui'
 import { ifaceErrors, ipError, maskOf } from '../../../lib/net'
-import { mono, speed, type Props } from './utils'
+import { speed, type Props } from './utils'
 import { WifiDialog } from './WifiDialog'
 import { FinderRow } from './Remote'
 import { t } from '../../../lib/i18n'
@@ -21,76 +21,86 @@ export function Network({ s }: Props) {
   const [wifi, setWifi] = useState<Iface | null>(null)
   const [editing, setEditing] = useState<Iface | null>(null)
   const [dns, setDns] = useState(false)
+  const [v6, setV6] = useState(false)
   const name = useStore(host)?.name ?? ''
   return (
-    <SettingsPanel id="sys-network" title={t`Local network`}>
-      <SettingRow
+    <SettingsPanel id="sys-network" title={t`LAN`}>
+      <NavRow
         title={t`Hostname`}
-        desc={
-          s.mdns && name && s.mdns !== `${name}.local`
-            ? t`Another device on your local network has the same name, so this one is called ${s.mdns}`
-            : t`The device name on your local network. Also shown in notifications`
-        }
-      >
-        {mono(name)}
-        <Button size="sm" onClick={() => void renameDevice(name)}>
-          {t`Change`}
-        </Button>
-      </SettingRow>
-      {s.ifaces.map((f) => (
-        <SettingRow
-          key={f.id}
-          title={
-            <span className="flex items-center gap-2">
-              <Dot tone={f.link ? 'ok' : 'mute'} />
-              {f.wifi ? 'Wi-Fi' : f.id}
-              <span className="font-normal text-sub">{f.wifi ? f.ssid : f.link ? speed(f.speed) : t`No cable`}</span>
-            </span>
-          }
-          desc={f.wifi && !f.ip ? (f.saved ? t`Couldn't connect. Check the password and signal` : t`Not connected`) : f.dhcp ? t`Automatic (DHCP)` : t`Manual`}
-        >
-          {f.ip && (
-            <span className="mr-2 text-right text-[13px] leading-5">
-              <span className="block font-mono text-ink-2">{f.ip}</span>
-              {f.gateway && (
-                <span className="block text-xs text-sub">
-                  {t`Gateway`} <span className="font-mono">{f.gateway}</span>
-                </span>
-              )}
-            </span>
-          )}
-          {f.wifi && (
-            <Button size="sm" onClick={() => setWifi(f)}>
-              {t`Choose network`}
-            </Button>
-          )}
-          {(!f.wifi || f.saved) && (
-            <Button size="sm" onClick={() => setEditing(f)}>
-              {t`Configure`}
-            </Button>
-          )}
-        </SettingRow>
-      ))}
-      <SettingRow title={t`DNS servers`} desc={<span className="font-mono">{s.dns.join(t`, `) || t`Not set`}</span>}>
-        <span className="text-xs text-sub">{s.dnsAuto ? t`Automatic` : t`Manual`}</span>
-        <Button size="sm" disabled={!main} onClick={() => setDns(true)}>
-          {t`Change`}
-        </Button>
-      </SettingRow>
-      <SettingRow title="IPv6" desc={main?.ipv6 ? main.addr6 ? <span className="font-mono">{main.addr6}</span> : t`The router didn't assign an address` : t`Off`}>
-        {main && <Toggle on={main.ipv6} label="IPv6" onChange={(on) => void saveNetwork('ipv6', { iface: main.id, on })} />}
-      </SettingRow>
-      <WifiDialog iface={wifi} onClose={() => setWifi(null)} />
-      <IfaceDialog s={s} iface={editing} onClose={() => setEditing(null)} />
-      <DnsDialog s={s} open={dns} onClose={() => setDns(false)} />
+        desc={s.mdns && name && s.mdns !== `${name}.local` ? t`Another device on your local network has the same name, so this one is called ${s.mdns}` : undefined}
+        value={<span className="font-mono">{name}</span>}
+        onClick={() => void renameDevice(name, s.mdns || `${name}.local`)}
+      />
+      {s.ifaces.map((f) => {
+        const up = !!f.ip
+        const how = f.dhcp ? 'DHCP' : t`Manual`
+        const desc = f.wifi
+          ? up
+            ? [f.ssid, how].filter(Boolean).join(' · ')
+            : f.saved
+              ? t`Couldn't connect. Check the password and signal`
+              : undefined
+          : up
+            ? [f.id, speed(f.speed), how].filter(Boolean).join(' · ')
+            : undefined
+        return (
+          <NavRow
+            key={f.id}
+            title={f.wifi ? 'Wi-Fi' : up ? t`Wired network` : f.id}
+            desc={desc}
+            dot={up ? 'ok' : 'mute'}
+            value={up ? <span className="font-mono">{f.ip}</span> : t`Not connected`}
+            onClick={() => (f.wifi && !f.saved ? setWifi(f) : setEditing(f))}
+          />
+        )
+      })}
+      <NavRow title={t`DNS servers`} value={[s.dnsAuto ? t`Automatic` : t`Manual`, s.dns.join(t`, `) || t`Not set`].join(' · ')} onClick={main && (() => setDns(true))} />
+      <NavRow title="IPv6" value={main?.ipv6 ? `${t`Enabled@status`} · ${main.addr6 || t`No address assigned`}` : t`Not enabled`} onClick={main && (() => setV6(true))} />
       <FinderRow />
+      <WifiDialog iface={wifi} onClose={() => setWifi(null)} />
+      <IfaceDialog s={s} iface={editing} onClose={() => setEditing(null)} onWifi={(f) => (setEditing(null), setWifi(f))} />
+      <DnsDialog s={s} open={dns} onClose={() => setDns(false)} />
+      <Ipv6Dialog s={s} open={v6} onClose={() => setV6(false)} />
     </SettingsPanel>
+  )
+}
+
+function Ipv6Dialog({ s, open, onClose }: Props & { open: boolean; onClose: () => void }) {
+  const main = mainOf(s)
+  const [on, setOn] = useState(false)
+  const [last, setLast] = useState(false)
+  if (open !== last) {
+    setLast(open)
+    if (open) setOn(!!main?.ipv6)
+  }
+  const save = () => {
+    if (main) void saveNetwork('ipv6', { iface: main.id, on })
+    onClose()
+  }
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="sm"
+      title="IPv6"
+      footer={
+        <DialogActions onCancel={onClose} disabled={on === !!main?.ipv6} onClick={save}>
+          {t`Save`}
+        </DialogActions>
+      }
+    >
+      <div>
+        <DialogRow label={t`Turn on IPv6`} desc={main?.ipv6 ? main.addr6 ? <span className="font-mono">{main.addr6}</span> : t`The router didn't assign an address` : undefined}>
+          <Toggle on={on} label="IPv6" onChange={setOn} />
+        </DialogRow>
+      </div>
+    </Dialog>
   )
 }
 
 type Probe = { ip: string; state: 'checking' } | { ip: string; state: 'free' } | { ip: string; state: 'taken'; mac: string }
 
-function IfaceDialog({ s, iface, onClose }: Props & { iface: Iface | null; onClose: () => void }) {
+function IfaceDialog({ s, iface, onClose, onWifi }: Props & { iface: Iface | null; onClose: () => void; onWifi: (f: Iface) => void }) {
   const [f, setF] = useState<Iface | null>(iface)
   const [last, setLast] = useState(iface)
   const [orig, setOrig] = useState(iface)
@@ -158,6 +168,7 @@ function IfaceDialog({ s, iface, onClose }: Props & { iface: Iface | null; onClo
     <Dialog
       open={!!iface}
       onClose={onClose}
+      size="sm"
       title={t`Configure ${shown.wifi ? 'Wi-Fi' : shown.id}`}
       desc={[shown.wifi ? shown.ssid : speed(shown.speed), shown.link ? t`Connected` : t`Not connected`].filter(Boolean).join(' · ')}
       footer={
@@ -167,6 +178,15 @@ function IfaceDialog({ s, iface, onClose }: Props & { iface: Iface | null; onClo
       }
     >
       <div className="space-y-5">
+        {shown.wifi && (
+          <div className="-mt-2">
+            <DialogRow label={t`Network`} desc={shown.ssid || t`Not connected`}>
+              <Button size="sm" onClick={() => onWifi(base)}>
+                {t`Choose network`}
+              </Button>
+            </DialogRow>
+          </div>
+        )}
         <Segmented
           label={t`Configure IP`}
           value={shown.dhcp ? 'dhcp' : 'static'}

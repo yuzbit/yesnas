@@ -3,7 +3,7 @@ import { useCan } from '../../../api/access'
 import { channelCount, notify } from '../../../api/notify'
 import { remote } from '../../../api/remote'
 import { usePhotos } from '../../../api/photos'
-import { power } from '../../../api/system'
+import { power, useSticks } from '../../../api/system'
 import { NavCard, NavRow } from '../../../components/NavRow'
 import { usePhone } from '../../../lib/device'
 import { ICON } from '../../../components/icons'
@@ -16,16 +16,16 @@ import { security } from '../../../api/security'
 import type { Props } from './utils'
 import { t } from '../../../lib/i18n'
 
-export type SectionId = 'general' | 'network' | 'security' | 'protect' | 'files' | 'engine' | 'notify' | 'update' | 'power' | 'ai' | 'photos'
+export type SectionId = 'general' | 'network' | 'protect' | 'files' | 'engine' | 'vms' | 'notify' | 'update' | 'power' | 'ai' | 'photos'
 
 /** Page title on a phone; Photos goes by the name it was given (usePhotos) */
 export const SECTION_NAME: Record<Exclude<SectionId, 'photos'>, string> = {
   general: t`General`,
   network: t`Network`,
-  security: t`Access & security`,
   protect: t`Protection`,
   files: t`File services`,
   engine: 'Docker',
+  vms: t`Virtual machines`,
   notify: t`Notifications`,
   update: t`System update`,
   power: t`Power management`,
@@ -43,6 +43,7 @@ export function Summary({ s, onPick, active }: Props & { onPick: (id: SectionId)
   const guard = useStore(security)
   const tn = r?.tunnel
   const phone = usePhone()
+  const sticks = useSticks()
   const u = s.updates
   const photos = usePhotos()
   const admin = useCan()('admin')
@@ -84,7 +85,6 @@ export function Summary({ s, onPick, active }: Props & { onPick: (id: SectionId)
       value: [net?.ip || t`Not connected`, out.tone !== 'off' && out.value, r?.upnp.on && 'UPnP'].filter(Boolean).join(' · '),
       tone: !net?.ip ? 'warn' : out.tone === 'off' ? 'on' : out.tone,
     },
-    { id: 'security', icon: ICON.shield, label: SECTION_NAME.security, value: s.ssh ? t`SSH on` : s.web.force ? t`Require HTTPS` : t`HTTPS not required`, tone: s.web.force && !s.ssh ? 'on' : 'warn' },
     {
       id: 'protect',
       icon: ICON.lock,
@@ -115,6 +115,7 @@ export function Summary({ s, onPick, active }: Props & { onPick: (id: SectionId)
 
   // groups without a status
   const rest: { id: SectionId; icon: string; label: string }[] = [
+    { id: 'vms', icon: ICON.monitor, label: SECTION_NAME.vms },
     ...(admin ? [{ id: 'ai' as const, icon: ICON.search, label: SECTION_NAME.ai }] : []),
     ...(photos && admin ? [{ id: 'photos' as const, icon: ICON.image, label: photos.name }] : []),
   ]
@@ -139,6 +140,11 @@ export function Summary({ s, onPick, active }: Props & { onPick: (id: SectionId)
           <Button className="h-12! text-[15px]!" onClick={() => void power('shutdown')}>
             {t`Shut down`}
           </Button>
+          {sticks.map((s) => (
+            <Button key={s.disk} className="col-span-2 h-12! text-[15px]!" onClick={() => void power('reboot', s)}>
+              {sticks.length > 1 ? t`Restart from ${s.name || s.disk}` : t`Restart from USB drive`}
+            </Button>
+          ))}
         </div>
       </div>
     )

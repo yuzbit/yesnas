@@ -1,36 +1,17 @@
 import { disks } from '../../../api/live'
-import { SettingRow, SettingsPanel } from '../../../components/Settings'
-import { Dot } from '../../../components/ui'
+import { NavRow, SettingsPanel } from '../../../components/Settings'
 import { useSelect } from '../../../lib/store'
-import { soon } from './utils'
 import { t } from '../../../lib/i18n'
 
-const note = (s: string) => <span className="text-xs text-mute">{s}</span>
-
+/** Power management: nothing to set yet, so the rows only say why; same row layout as the other settings pages */
 export function PowerSettings() {
   const hdd = useSelect(disks, (l) => l?.disks.some((d) => d.kind === 'HDD'))
   return (
     <SettingsPanel id="sys-power" title={t`Power management`}>
-      <SettingRow
-        title={
-          <span className="flex items-center gap-2">
-            <Dot tone="mute" />
-            UPS
-          </span>
-        }
-        desc={t`Keeps power on during outages and tells the NAS to shut down safely`}
-      >
-        {soon}
-      </SettingRow>
-      <SettingRow title={t`Shut down on power loss`} desc={t`Shuts down safely when UPS battery falls below a set level`}>
-        {note(t`Requires a UPS`)}
-      </SettingRow>
-      <SettingRow title={t`Drive sleep`} desc={t`Spins down after a period of inactivity and wakes when accessed`}>
-        {hdd ? soon : note(t`No hard drives, not needed`)}
-      </SettingRow>
-      <SettingRow title={t`Start after power failure`} desc={t`Starts the NAS automatically when power returns`}>
-        {note(t`Set in the motherboard BIOS`)}
-      </SettingRow>
+      <NavRow title="UPS" desc={t`Keeps power on during outages and tells the NAS to shut down safely`} dot="mute" value={t`Not available yet`} />
+      <NavRow title={t`Shut down on power loss`} desc={t`Shuts down safely when UPS battery falls below a set level`} value={t`Requires a UPS`} />
+      <NavRow title={t`Drive sleep`} desc={t`Spins down after a period of inactivity and wakes when accessed`} value={hdd ? t`Not available yet` : t`No hard drives, not needed`} />
+      <NavRow title={t`Start after power failure`} desc={t`Starts the NAS automatically when power returns`} value={t`Set in the motherboard BIOS`} />
     </SettingsPanel>
   )
 }

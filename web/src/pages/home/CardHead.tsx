@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react'
 
-/** The larger cards in the lower part of the home page; they hold their own title */
-export const PANEL = 'card flex min-w-0 flex-col rounded-2xl px-5 py-4 @min-[1100px]:px-6 @min-[1100px]:py-5'
+/** The larger cards in the lower part of the home page; they hold their own title. Same padding as the resource tiles above, so titles line up */
+export const PANEL = 'card flex min-w-0 flex-col rounded-2xl card-pad'
 
 /** Title inside such a card, with a link to the full page on the right */
 export function CardHead({ title, meta, href, link }: { title: string; meta?: ReactNode; href: string; link: string }) {
   return (
-    <div className="mb-3 flex min-h-7 items-center justify-between gap-3">
+    <div className="mb-3 flex items-center justify-between gap-3">
       <div className="flex min-w-0 items-baseline gap-2.5">
         <h2 className="text-[15px] font-medium">{title}</h2>
         {meta != null && <span className="truncate text-[13px] text-sub">{meta}</span>}

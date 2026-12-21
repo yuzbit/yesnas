@@ -4,11 +4,11 @@ import { hostnameError } from '../../../lib/net'
 import { t } from '../../../lib/i18n'
 
 /** Rename host: the device name on the LAN, also shown in the web page and notifications */
-export async function renameDevice(name: string) {
+export async function renameDevice(name: string, local = `${name}.local`) {
   const v = (
     await prompt({
       title: t`Hostname`,
-      desc: t`The device name on your local network. Also shown on the web page and in notifications.`,
+      desc: t`The device name shown on your local network. You can also open the admin page at ${local}`,
       label: t`Hostname`,
       value: name,
       confirmText: t`Save`,

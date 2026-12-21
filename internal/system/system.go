@@ -28,7 +28,7 @@ import (
 
 const source = "System"
 
-var actions = []string{"hostname", "timezone", "ntp", "ntp-server", "ssh", "auto-update", "check-update", "upgrade", "iface", "dns", "ipv6", "wifi", "wifi-off", "keep", "reboot", "shutdown", "ftp", "ssh-port", "logs-clean"}
+var actions = []string{"hostname", "timezone", "ntp", "ntp-server", "ssh", "auto-update", "check-update", "upgrade", "iface", "dns", "ipv6", "wifi", "wifi-off", "keep", "reboot", "shutdown", "usb-boot", "ftp", "ssh-port", "ssh-keys", "ssh-pass", "logs-clean"}
 
 type Recorder interface {
 	Record(level events.Level, source, msg string)
@@ -89,6 +89,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/system", func(w http.ResponseWriter, r *http.Request) { httpx.JSON(w, s.recent(r.Context(), i18n.Of(w))) })
 	mux.HandleFunc("GET /api/v1/system/probe", probe)
 	mux.HandleFunc("GET /api/v1/system/stats", getStats)
+	mux.HandleFunc("GET /api/v1/system/sticks", func(w http.ResponseWriter, r *http.Request) { httpx.JSON(w, admin.Sticks(r.Context())) }) // USB drives to restart from
 	mux.HandleFunc("GET /api/v1/system/procs", s.getProcs)
 	mux.HandleFunc("POST /api/v1/system/procs/{pid}/trust", s.trustProc)
 	mux.HandleFunc("POST /api/v1/system/procs/{pid}/isolate", s.isolateProc)
@@ -190,8 +191,8 @@ func (s *Service) act(w http.ResponseWriter, r *http.Request) {
 		case s.wake <- struct{}{}:
 		default:
 		}
-	case "keep", "iface", "dns", "ipv6", "wifi", "wifi-off", "reboot", "shutdown":
-		if action == "reboot" || action == "shutdown" {
+	case "keep", "iface", "dns", "ipv6", "wifi", "wifi-off", "reboot", "shutdown", "usb-boot":
+		if action == "reboot" || action == "shutdown" || action == "usb-boot" {
 			s.askedStop()
 		}
 		httpx.JSON(w, map[string]bool{"pending": out.Pending})

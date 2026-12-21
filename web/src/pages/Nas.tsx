@@ -3,6 +3,7 @@ import { CheckupBack } from '../components/CheckupBack'
 import { disks, volumes } from '../api/live'
 import { usePhotos } from '../api/photos'
 import { netMounts } from '../api/mounts'
+import { listed } from '../api/usage'
 import { loadSharing, sharing } from '../api/sharing'
 import { EmptyState, PageHead, PhoneCard, Spinner, Tabs, UnderTitle } from '../components/ui'
 import { cn } from '../lib/cn'
@@ -12,7 +13,10 @@ import { disk } from '../lib/format'
 import { navigate, useHashTab, useQueryParam } from '../lib/router'
 import { useStore } from '../lib/store'
 import { Disks } from './nas/Disks'
+import { KindPage } from './nas/KindPage'
+import { capacity, localPools } from './nas/localPools'
 import { Pools } from './nas/Pools'
+import { SpacePage } from './nas/SpacePage'
 import { Setup } from './nas/Setup'
 import { Shares } from './nas/Shares'
 import { SystemSettings } from './nas/SystemSettings'
@@ -34,6 +38,7 @@ export function Nas() {
   const phone = usePhone()
   const inside = !!useQueryParam('tab')
   const section = useQueryParam('go')
+  const view = useQueryParam('view')
   const [tab, setTab] = useHashTab(TABS, 'pools')
   const storage = STORAGE.includes(tab)
   const layout = useStore(disks)
@@ -50,7 +55,7 @@ export function Nas() {
   // network storage also opens as a full page, like local storage pools
   const netOpen = !!asked && (mounts.some((m) => m.id === asked) || !!vols?.some((v) => v.network && v.id === asked))
   const pool = asked ?? (space ? (mounted.find((p) => p.mount === space) ?? [...mounted].sort((a, b) => b.used - a.used)[0])?.id : undefined)
-  useEffect(() => void (phone && window.scrollTo(0, 0)), [phone, inside, tab, section])
+  useEffect(() => void (phone && window.scrollTo(0, 0)), [phone, inside, tab, section, view])
 
   const loading = (
     <div className="flex justify-center py-24 text-sub">
@@ -97,12 +102,15 @@ export function Nas() {
       </main>
     )
 
+  if (tab === 'pools' && layout && (view === 'space' || listed(view)))
+    return <main className="page pb-16">{listed(view) ? <KindPage layout={layout} kind={view} /> : <SpacePage layout={layout} />}</main>
+
   if (phone && !inside) {
     const warm = Math.max(0, ...(layout?.disks ?? []).map((d) => d.temp ?? 0))
-    const free = (layout?.pools ?? []).reduce((a, p) => a + (p.mount ? p.free : 0), 0)
-    const size = (layout?.pools ?? []).reduce((a, p) => a + (p.mount ? p.size : 0), 0)
+    const local = layout ? localPools(layout) : []
+    const { free, total: size } = capacity(local)
     const used = size ? (size - free) / size : 0
-    const pools = layout?.pools.length ?? 0
+    const pools = local.length
     return (
       <main className="page pb-16">
         <PageHead title={t`Storage`} />
@@ -134,7 +142,8 @@ export function Nas() {
       <PageHead
         title={
           phone
-            ? (tab === 'system' && (section === 'photos' ? photos?.name : SECTION_NAME[section as keyof typeof SECTION_NAME])) || NAMES[tab]
+            ? (tab === 'system' && (section === 'photos' ? photos?.name : SECTION_NAME[(section === 'remote' || section === 'security' ? 'network' : section) as keyof typeof SECTION_NAME])) ||
+              NAMES[tab]
             : storage
               ? t`Storage`
               : tab === 'users' || tab === 'system'

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"yesnas/internal/shares"
 
@@ -154,7 +155,7 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 	if err != nil {
 		return err
 	}
-	docker.Kept = share.KeptDir
+	docker.Kept, docker.Pool = share.KeptDir, share.PoolDir
 	room, err := space.New(ctx, db, disks)
 	if err != nil {
 		return err
@@ -216,6 +217,26 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 		return err
 	}
 	share.Guests = machines.Guests
+	machines.Drives = func(mount string) (out []string) {
+		l := disks.Layout()
+		if l == nil {
+			return nil
+		}
+		for _, p := range l.Pools {
+			if p.Mount != mount {
+				continue
+			}
+			for _, d := range l.Disks {
+				if slices.Contains(p.Disks, d.ID) {
+					if strings.HasPrefix(d.ID, "nbd") || strings.HasPrefix(d.ID, "loop") {
+						d.Kind = "Virtual" // a disk image, as fast as wherever its file is
+					}
+					out = append(out, d.Kind)
+				}
+			}
+		}
+		return out
+	}
 	room.Keep = func() []string { return append(machines.Dirs(), cfg.State) }
 	journal.Explain = (&hints.Service{Why: docker.Why}).Explain
 	front := system.NewWeb(prefs, cfg.Addr, cfg.HTTPS)
@@ -269,7 +290,8 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 	guard.Needed = func() []int { i := front.Info(); return []int{i.HTTP, i.HTTPS} }
 	guard.SignOut = login.SignOut
 	front.Changed = guard.AdminChanged
-	away.Ports, guard.OnPorts = guard.Ports, away.Refresh
+	away.Ports, away.AdminOpen, guard.OnPorts = guard.Ports, guard.AdminOpen, away.Refresh
+	away.Protos = guard.Protos
 	guard.Shared, guard.Places, guard.Audit = share.Shared, share.Places, share.Audit
 	// a new system starts with the recommended protections on, internet access included: the admin page and website stay reachable
 	first := login.First
@@ -278,7 +300,7 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 			first(ctx, name)
 		}
 		go func() {
-			if err := guard.Recommend(context.WithoutCancel(ctx), true); err != nil {
+			if err := guard.Recommend(context.WithoutCancel(ctx)); err != nil {
 				slog.Warn("recommended protections", "err", err)
 			}
 		}()

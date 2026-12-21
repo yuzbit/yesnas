@@ -13,7 +13,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"yesnas/internal/i18n"
 	"yesnas/internal/sharing"
 )
 
@@ -60,7 +59,7 @@ func items(srcs []string, old map[string]string, places []sharing.Volume) map[st
 		}
 		base := filepath.Base(p)
 		if p == Sys {
-			base = i18n.DiskSysBackup
+			base = "System settings"
 		} else if v := volumeOf(p, places); v != nil && filepath.Clean(v.Path) == p {
 			base = clean(v.Name, base)
 		}

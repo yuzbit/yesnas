@@ -23,6 +23,7 @@ func init() {
 		"Asked %s to shut down":                 "请求 %s 关机",
 		"Forced %s to power off":                "强制关闭 %s",
 		"Paused %s":                             "暂停 %s",
+		"Deleted %s":                            "删除 %s",
 		"Resumed %s":                            "继续 %s",
 		"%s: turned on start with the NAS":      "%s 开启随 NAS 启动",
 		"%s: turned off start with the NAS":     "%s 关闭随 NAS 启动",

@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react'
 import { Checkbox } from './form'
-import { CardTitle } from './ui'
+import { CardTitle, Dot } from './ui'
+import { Icon } from './Icon'
+import { ICON } from './icons'
+import { cn } from '../lib/cn'
 
 /** Settings row: title and description on the left, control on the right; row height matches table rows (60px). Description wraps when it doesn't fit; on phones the control moves to the next line if too wide */
 export function SettingRow({ id, title, desc, children }: { id?: string; title: ReactNode; desc?: ReactNode; children?: ReactNode }) {
@@ -59,5 +62,59 @@ export function SettingsPanel({ id, title, actions, children }: { id?: string; t
       <CardTitle title={title}>{actions}</CardTitle>
       <div className="flex-1">{children}</div>
     </section>
+  )
+}
+
+/** A row that opens a dialog: title and note on the left, the current value and an arrow on the right */
+export function NavRow({
+  id,
+  title,
+  desc,
+  value,
+  dot,
+  onClick,
+  disabled,
+}: {
+  id?: string
+  title: ReactNode
+  desc?: ReactNode
+  value?: ReactNode
+  dot?: 'ok' | 'warn' | 'bad' | 'mute'
+  onClick?: () => void
+  disabled?: boolean
+}) {
+  return (
+    <button
+      id={id}
+      type="button"
+      disabled={disabled || !onClick}
+      onClick={onClick}
+      className="flex min-h-[60px] w-full scroll-mt-24 items-center gap-4 border-t border-edge px-5 py-3 text-left transition-colors first:border-t-0 enabled:hover:bg-tint/[0.03] disabled:cursor-default"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block wrap-anywhere text-sm font-medium sm:truncate">{title}</span>
+        {desc && <span className="mt-0.5 block wrap-anywhere text-xs text-sub">{desc}</span>}
+      </span>
+      {value != null && (
+        <span className="flex max-w-[55%] min-w-0 items-center gap-2 text-[13px] text-ink-2">
+          {dot && <Dot tone={dot} />}
+          <span className="min-w-0 truncate">{value}</span>
+        </span>
+      )}
+      <Icon d={ICON.chevronRight} size={16} className={cn('-mr-1 shrink-0 text-sub', (disabled || !onClick) && 'invisible')} />
+    </button>
+  )
+}
+
+/** One line in a settings dialog: label (and a note or error) on the left, its control on the right; off greys it out */
+export function DialogRow({ label, desc, error, off, children }: { label: ReactNode; desc?: ReactNode; error?: string | false; off?: boolean; children?: ReactNode }) {
+  return (
+    <div className={cn('flex min-h-[52px] items-center justify-between gap-4 border-b border-edge py-2.5 last:border-b-0', off && 'pointer-events-none opacity-45')}>
+      <div className="min-w-0">
+        <div className="text-sm">{label}</div>
+        {error ? <div className="mt-0.5 text-xs text-red-300">{error}</div> : desc && <div className="mt-0.5 wrap-anywhere text-xs text-sub">{desc}</div>}
+      </div>
+      {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
+    </div>
   )
 }

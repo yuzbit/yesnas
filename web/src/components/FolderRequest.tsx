@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { home, kindOf, listDir, loadHome, type Home, type Place } from '../api/files'
+import { act, home, kindOf, listDir, loadHome, type Home, type Place } from '../api/files'
 import { backupOnly, loadMounts, netMounts } from '../api/mounts'
 import { useCan } from '../api/access'
 import type { Volume } from '../api/sharing'
@@ -10,6 +10,9 @@ import { PathPicker } from './PathPicker'
 
 /** A request from an embedded app for a folder; an empty title uses ours */
 export type Wanted = { id: string; title: string }
+
+/** A request from an embedded app for files with these extensions (comma-separated, each with its dot), one or several */
+export type FilesWanted = Wanted & { ext: string; multiple: boolean }
 
 /** Where the user can look: what Files shows them. The narrower places come first, since the first one holding a path is shown as its place */
 const volumes = (h: Home, storage: boolean, nets: Place[]) =>
@@ -35,6 +38,12 @@ const browse = async (path: string, all: boolean) => {
   const files = list.filter((e) => !e.dir).map((e) => e.name)
   const dirs = list.filter((e) => e.dir)
   return { dirs: dirs.map((e) => e.name), files: files.slice(0, 300), more: Math.max(0, files.length - 300), hidden: dirs.filter((e) => e.hidden).map((e) => e.name) }
+}
+
+/** A new folder, made as Files makes one, so the same permissions apply */
+const make = (path: string) => {
+  const i = path.lastIndexOf('/')
+  return act<{ path: string }>('mkdir', { path: path.slice(0, i), name: path.slice(i + 1) }).then((r) => r?.path ?? null)
 }
 
 /** The pictures in a folder, newest first */
@@ -77,5 +86,28 @@ function usePlaces(id: string, storage: boolean, none: () => void) {
 /** Lets the user choose a folder for an embedded app; answers with null when cancelled. storage: leaves out the home directory, which apps that read storage themselves can't reach */
 export function FolderRequest({ wanted, storage = false, onAnswer }: { wanted: Wanted | null; storage?: boolean; onAnswer: (path: string | null) => void }) {
   const { vols, ready } = usePlaces(wanted?.id ?? '', storage, () => onAnswer(null))
-  return <PathPicker vols={vols} browse={browse} open={ready} title={wanted?.title || t`Choose a folder to import`} onPick={onAnswer} onClose={() => onAnswer(null)} />
+  return <PathPicker vols={vols} browse={browse} make={make} open={ready} title={wanted?.title || t`Choose a folder to import`} onPick={onAnswer} onClose={() => onAnswer(null)} />
+}
+
+/** Lets the user choose files for an embedded app, from the folders Files shows them; answers with the paths, or null when cancelled */
+export function FilesRequest({ wanted, onAnswer }: { wanted: FilesWanted | null; onAnswer: (paths: string[] | null) => void }) {
+  const { vols, ready } = usePlaces(wanted?.id ?? '', false, () => onAnswer(null))
+  const exts = (wanted?.ext ?? '').toLowerCase().split(',').filter((e) => e.startsWith('.'))
+  const only = async (path: string, all: boolean) => {
+    const r = await browse(path, all)
+    return { ...r, files: r.files.filter((f) => exts.some((e) => f.toLowerCase().endsWith(e))), more: 0 }
+  }
+  return (
+    <PathPicker
+      vols={vols}
+      browse={only}
+      ext={exts.join(',') || '.'}
+      multiple={wanted?.multiple}
+      open={ready}
+      title={wanted?.title || t`Choose files`}
+      onPick={(p) => onAnswer([p])}
+      onPickMany={onAnswer}
+      onClose={() => onAnswer(null)}
+    />
+  )
 }

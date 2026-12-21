@@ -31,7 +31,7 @@ const (
 	avBox   = "yesnas-clamav"
 	// helperLabel keeps the scanner, a container YesNAS starts for itself, out of the system log like other temporary helpers
 	helperLabel = "yesnas.helper=1"
-	quarantine  = i18n.DiskQuarantine
+	quarantine  = ".yesnas-quarantine"
 	maxFound    = 200
 	updateEvery = 20 * time.Hour
 )
@@ -308,7 +308,7 @@ func (s *Service) scan(ctx context.Context) error {
 	for in, host := range where {
 		args = append(args, "-v", host+":"+in+":ro")
 	}
-	args = append(args, "--entrypoint", "clamscan", avImage, "-r", "--stdout", "--no-summary", "--exclude-dir=/\\.snapshots$", "--exclude-dir=^/scan/[0-9]+/vm-[^/]+$", "--exclude-dir=/"+regexp.QuoteMeta(quarantine)+"$")
+	args = append(args, "--entrypoint", "clamscan", avImage, "-r", "--stdout", "--no-summary", "--exclude-dir=/\\.snapshots$", "--exclude-dir=^/scan/[0-9]+/vm-[^/]+$", "--exclude-dir=/"+regexp.QuoteMeta(quarantine)+"$", "--exclude-dir=/"+regexp.QuoteMeta(i18n.DiskQuarantine)+"$")
 	toBox := func(p string) string {
 		for in, host := range where {
 			if p == host || strings.HasPrefix(p, host+"/") {
@@ -567,7 +567,7 @@ func countFiles(where map[string]string) int {
 			}
 			if d.IsDir() {
 				name := d.Name()
-				if p != root && (name == ".snapshots" || name == quarantine || filepath.Dir(p) == root && strings.HasPrefix(name, "vm-")) {
+				if p != root && (name == ".snapshots" || name == quarantine || name == i18n.DiskQuarantine || filepath.Dir(p) == root && strings.HasPrefix(name, "vm-")) {
 					return filepath.SkipDir
 				}
 				return nil

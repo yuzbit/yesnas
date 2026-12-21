@@ -14,6 +14,7 @@ import {
   security,
   setMonitor,
   setRansom,
+  setScanPaths,
   setVirus,
   stopVirus,
   unban,
@@ -26,16 +27,17 @@ import {
   type Virus,
 } from '../../../api/security'
 import { saveSystem } from '../../../api/system'
-import { SettingRow, SettingsPanel } from '../../../components/Settings'
+import { DialogRow, NavRow, SettingRow, SettingsPanel } from '../../../components/Settings'
 import { Segmented } from '../../../components/form'
 import { Dialog } from '../../../components/overlay'
-import { Button, Spinner, Toggle } from '../../../components/ui'
+import { Button, DialogActions, Spinner, Toggle } from '../../../components/ui'
 import { cn } from '../../../lib/cn'
 import { confirm } from '../../../lib/confirm'
 import { ago, mdhm } from '../../../lib/format'
 import { useMinute } from '../../../lib/hooks'
 import { useStore } from '../../../lib/store'
-import { ScanScope } from './ScanScope'
+import { ScopeEditor } from './ScanScope'
+import { loadSharing, sharing } from '../../../api/sharing'
 import type { Props } from './utils'
 import { t } from '../../../lib/i18n'
 
@@ -425,27 +427,14 @@ function AlertRow({ a }: { a: Alert }) {
 
 const EVERY = { week: t`Scans Sundays at 3 AM`, day: t`Scans daily at 3 AM`, manual: t`Scans only when you start it` }
 
+const SCHEDULE = { week: t`Weekly`, day: t`Daily`, manual: t`Manual` }
+
+/** Virus scanning: a row with what it's doing; the dialog holds on or off, the schedule, the scope and Scan now */
 function VirusRow({ v }: { v: Virus }) {
-  const [busy, setBusy] = useState(false)
-  const toggle = async (on: boolean) => {
-    const ok = await confirm(
-      on
-        ? {
-            title: t`Turn on virus scanning?`,
-            desc: t`Downloads ClamAV and virus definitions (about 300 MB), then updates the definitions daily. Scans run in the background and stop when done. Infected files are moved to quarantine, never deleted.`,
-            confirmText: t`Download and turn on`,
-          }
-        : { title: t`Turn off virus scanning?`, desc: t`Deletes ClamAV and the virus definitions, freeing about 300 MB. Files in quarantine are kept.`, confirmText: t`Turn off` },
-    )
-    if (!ok) return
-    setBusy(true)
-    await setVirus(on, v.every)
-    setBusy(false)
-  }
+  const [open, setOpen] = useState(false)
   const l = v.last
   const doing = PHASE[v.phase] ?? ''
   const scanning = v.phase === 'scan'
-  const updating = v.phase === 'download' || v.phase === 'update'
   const desc = v.phase ? (
     <span className="text-accent">
       {doing}
@@ -468,31 +457,87 @@ function VirusRow({ v }: { v: Virus }) {
   )
   return (
     <>
-      <SettingRow id="row-virus" title={t`Virus scanning`} desc={desc}>
-        <div className="flex items-center gap-3">
-          {v.on && !v.phase && (
+      <NavRow id="row-virus" title={t`Virus scanning`} desc={desc} dot={v.on ? 'ok' : 'mute'} value={v.phase ? doing : v.on ? SCHEDULE[v.every] : t`Not enabled`} onClick={() => setOpen(true)} />
+      <VirusDialog v={v} open={open} onClose={() => setOpen(false)} />
+    </>
+  )
+}
+
+function VirusDialog({ v, open, onClose }: { v: Virus; open: boolean; onClose: () => void }) {
+  const vols = useStore(sharing)?.volumes ?? []
+  const [on, setOn] = useState(false)
+  const [every, setEvery] = useState<Virus['every']>('week')
+  const [all, setAll] = useState(true)
+  const [list, setList] = useState<string[]>([])
+  const [last, setLast] = useState(false)
+  useEffect(() => void loadSharing(), [])
+  if (open !== last) {
+    setLast(open)
+    if (open) (setOn(v.on), setEvery(v.every || 'week'), setAll(!v.paths?.length), setList(v.paths ?? []))
+  }
+  const updating = v.phase === 'download' || v.phase === 'update'
+  const paths = v.paths ?? []
+  const scope = all ? [] : list
+  const moved = scope.join() !== paths.join()
+  const same = on === v.on && (!on || (every === v.every && !moved))
+  const save = async () => {
+    if (on !== v.on || every !== v.every) await setVirus(on, every)
+    if (on && moved) await setScanPaths(scope)
+    onClose()
+  }
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="sm"
+      title={t`Virus scanning`}
+      footer={
+        <DialogActions onCancel={onClose} disabled={same || updating || (on && !all && !list.length)} onClick={save}>
+          {on && !v.on ? t`Download and turn on` : t`Save`}
+        </DialogActions>
+      }
+    >
+      <div>
+        <DialogRow label={t`Turn on virus scanning`}>
+          <Toggle on={on} label={t`Virus scanning`} disabled={updating} onChange={setOn} />
+        </DialogRow>
+        <DialogRow label={t`Scan schedule`} off={!on}>
+          <Segmented size="sm" label={t`Scan schedule`} value={every} onChange={setEvery} options={(Object.keys(SCHEDULE) as Virus['every'][]).map((id) => ({ id, name: SCHEDULE[id] }))} />
+        </DialogRow>
+        <div className={cn('border-b border-edge py-2.5', !on && 'pointer-events-none opacity-45')}>
+          <div className="flex min-h-8 items-center justify-between gap-4">
+            <span className="text-sm">{t`Scan scope`}</span>
             <Segmented
               size="sm"
-              label={t`Scan schedule`}
-              value={v.every}
-              onChange={(e) => void setVirus(true, e)}
+              label={t`Scan scope`}
+              value={all ? 'all' : 'some'}
+              onChange={(x) => setAll(x === 'all')}
               options={[
-                { id: 'week', name: t`Weekly` },
-                { id: 'day', name: t`Daily` },
-                { id: 'manual', name: t`Manual` },
+                { id: 'all', name: t`All storage pools` },
+                { id: 'some', name: t`Selected locations` },
               ]}
             />
+          </div>
+          {!all && (
+            <div className="mt-2.5">
+              <ScopeEditor list={list} setList={setList} vols={vols} />
+            </div>
           )}
-          {v.on && !updating && (
-            <Button size="sm" onClick={() => void (v.phase ? stopVirus() : scanVirus())}>
-              {v.phase ? t`Stop` : t`Scan now`}
-            </Button>
-          )}
-          <Toggle on={v.on} label={t`Virus scanning`} onChange={(on) => !busy && void toggle(on)} />
         </div>
-      </SettingRow>
-      {v.on && <ScanScope v={v} />}
-    </>
+        <DialogRow label={v.phase === 'scan' ? t`Scanning…` : t`Scan now`} desc={v.on && v.phase === 'scan' ? t`${v.files.toLocaleString()} files` : undefined} off={!on || !v.on || updating}>
+          <Button size="sm" onClick={() => (void (v.phase ? stopVirus() : scanVirus()), onClose())}>
+            {v.phase ? t`Stop` : t`Scan now`}
+          </Button>
+        </DialogRow>
+      </div>
+      {on !== v.on && (
+        <p className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-xs leading-5 text-warn">
+          {on
+            ? t`Downloads ClamAV and virus definitions (about 300 MB), then updates the definitions daily. Scans run in the background and stop when done. Infected files are moved to quarantine, never deleted.`
+            : t`Deletes ClamAV and the virus definitions, freeing about 300 MB. Files in quarantine are kept.`}
+        </p>
+      )}
+    </Dialog>
   )
 }
 

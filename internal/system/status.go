@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"yesnas/internal/admin"
+	"yesnas/internal/storage"
 )
 
 type Status struct {
@@ -29,6 +30,7 @@ type Status struct {
 	DNSAuto    bool     `json:"dnsAuto"`
 	SSH        bool     `json:"ssh"`
 	SSHPort    int      `json:"sshPort"`
+	SSHKeys    bool     `json:"sshKeys"` // SSH allows only key sign-in
 	FTP        FTP      `json:"ftp"`
 	Updates    Updates  `json:"updates"`
 	Release    Release  `json:"release"` // YesNAS's own version and online upgrade
@@ -264,6 +266,10 @@ func (st *Status) readSSH(ctx context.Context) {
 	st.SSHPort = 22
 	if m := regexp.MustCompile(`:(\d+) \(Stream\)`).FindStringSubmatch(output(ctx, "systemctl", "show", "ssh.socket", "--property=Listen")); m != nil {
 		st.SSHPort, _ = strconv.Atoi(m[1])
+	}
+	var r struct{ Text string }
+	if storage.AskHelper(ctx, "system/sshd", []byte("{}"), &r) == nil {
+		st.SSHKeys = strings.Contains(r.Text, "passwordauthentication no")
 	}
 }
 

@@ -13,7 +13,7 @@ export type Group = { kind: 'installers' | 'partial' | 'junk'; bytes: number; co
 export type Root = { name: string; path: string; used: number; free: number; kinds: Record<string, number>; system?: boolean; growth: Growth[]; months?: Record<string, Record<string, number>>; ages?: number[]; clean?: Group[] }
 type Space = { report: { at: number; growth: Growth[]; tips: Tip[]; dupes: Dupe[]; roots?: Root[]; folders?: Item[]; files?: Item[] } | null; busy: boolean }
 
-const space = createStore<Space>({ report: null, busy: true })
+export const space = createStore<Space>({ report: null, busy: true })
 const load = () => request<Space>('/api/v1/space').then(space.set, () => {})
 export const rescan = () => request('/api/v1/space/scan', 'POST').then(load, () => {})
 
