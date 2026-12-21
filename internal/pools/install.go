@@ -170,6 +170,13 @@ func (m *Manager) installOn(ctx context.Context, tree []block, disk, name string
 		}
 		d = tree[slices.IndexFunc(tree, func(b block) bool { return b.Kname == disk })]
 	}
+	if !room && !d.Installable(tree) && d.StoppedArray() != "" {
+		// left over from an array whose other drives are missing: stop what is left of it so the drive can be erased
+		if tree, err = dropArray(ctx, d); err != nil {
+			return err
+		}
+		d = tree[slices.IndexFunc(tree, func(b block) bool { return b.Kname == disk })]
+	}
 	if !room && !d.Installable(tree) {
 		return errors.New("This drive is in use or too small for the system")
 	}
@@ -312,6 +319,31 @@ func Installed(d block) (efi, sys string, ok bool) {
 }
 
 // unmountPools unmounts the storage pools on a drive, but not the one the system is saved on; it returns the drives read again.
+// dropArray stops the arrays on a drive that aren't running and wipes the drive's array membership, then reads the drives again.
+func dropArray(ctx context.Context, d block) ([]block, error) {
+	for _, md := range d.StoppedArrays() {
+		if err := run(ctx, "mdadm", "--stop", "/dev/"+md); err != nil {
+			return nil, err
+		}
+	}
+	var nodes []block
+	var walk func(b block)
+	walk = func(b block) {
+		if b.Type == "part" {
+			nodes = append(nodes, b)
+		}
+		for _, c := range b.Children {
+			walk(c)
+		}
+	}
+	walk(d)
+	if err := wipe(ctx, d, nodes...); err != nil {
+		return nil, err
+	}
+	settle(ctx)
+	return storage.ReadBlocks(ctx)
+}
+
 func unmountPools(ctx context.Context, tree []block, d block) ([]block, error) {
 	seen := map[string]bool{}
 	var walk func(b block) error

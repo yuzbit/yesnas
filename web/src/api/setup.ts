@@ -8,7 +8,7 @@ import type { Disk, Pool } from './types'
 export type Mode = 'disk' | 'memory' | 'usb'
 /** install means the system can be installed on this drive, used means it has content and must be erased before use; spare is unused space on the boot USB stick */
 export type SetupInfo = {
-  disks: (Disk & { install: boolean; used: boolean; yesnas: boolean; room: boolean; why?: string })[]
+  disks: (Disk & { install: boolean; used: boolean; yesnas: boolean; room: boolean; why?: string; array?: string })[]
   pools: Pool[]
   parts: Disk[]
   usb: boolean

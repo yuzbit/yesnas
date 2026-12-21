@@ -85,7 +85,7 @@ export function Setup() {
   return (
     <main className="relative flex min-h-svh flex-col overflow-x-clip bg-canvas">
       <Wave className={cn('pointer-events-none fixed inset-0 size-full transition-opacity duration-1000', step === 'welcome' ? 'opacity-100' : 'opacity-0')} />
-      <header className="relative flex h-[clamp(56px,9vh,80px)] shrink-0 items-center justify-between px-6 sm:px-12">
+      <header className="relative flex h-[clamp(56px,9vh,80px)] shrink-0 items-center justify-between gap-3 px-5 sm:px-12">
         <span className={cn('flex items-center gap-2.5 text-[15px] font-semibold tracking-wide text-ink transition-opacity duration-500', step === 'welcome' && 'opacity-0')}>
           <img src="/brand/logo.svg" alt="" className="size-7" />
           <span className="flex flex-col leading-tight">
@@ -93,7 +93,7 @@ export function Setup() {
             {info?.version && <span className="font-mono text-[11px] font-normal tracking-normal text-mute">{info.version}</span>}
           </span>
         </span>
-        <div className="flex items-center gap-5 sm:gap-8">
+        <div className="flex shrink-0 items-center gap-4 sm:gap-8">
           {at >= 0 && (
             <div className="flex gap-1.5" role="img" aria-label={t`Step ${at + 1} of ${path.length}`}>
               {path.map((_, i) => (
@@ -134,7 +134,7 @@ function LangSwitch({ onBefore }: { onBefore: () => void }) {
     applyPrefs({ ...cachedPrefs(), lang })
   }
   return (
-    <div role="group" aria-label={t`Language`} className="flex gap-4 text-[13px]">
+    <div role="group" aria-label={t`Language`} className="flex gap-3 text-[13px] whitespace-nowrap sm:gap-4">
       {(['zh', 'en'] as const).map((l) => {
         const on = (l === 'en') === isEn
         return (
@@ -322,8 +322,8 @@ function ModePage({ info, mode, onMode, onBack, onNext }: { info: SetupInfo | nu
               >
                 {m.art}
               </svg>
-              <span className="block text-[17px] font-semibold tracking-tight sm:mt-5 sm:text-[21px]">{m.name}</span>
-              <span className={cn('mt-1 block text-[13px]', m.id === best && !no ? 'text-accent' : 'text-sub')}>{no || (usb ? t`Runs from the USB stick` : m.tag)}</span>
+              <span className="block text-[17px] font-semibold tracking-tight sm:mt-5 sm:text-[21px]">{usb ? t`USB stick` : m.name}</span>
+              <span className={cn('mt-1 block text-[13px]', m.id === best && !no ? 'text-accent' : 'text-sub')}>{no || (usb ? t`No system drive needed` : m.tag)}</span>
               <span className="mt-6 hidden sm:block">
                 {[
                   [t`Memory usage`, m.mem],
@@ -337,7 +337,7 @@ function ModePage({ info, mode, onMode, onBack, onNext }: { info: SetupInfo | nu
                 ))}
               </span>
               <span className="mt-2 block text-left text-[12px] leading-5 text-sub sm:mt-0 sm:border-t sm:border-tint/[0.06] sm:pt-4">
-                {usb ? t`Too little memory to load the system into, so it runs from the USB stick. A loose connection may stop the system.` : m.note}
+                {usb ? t`Keep the USB stick plugged in so the system keeps running.` : m.note}
               </span>
             </button>
           )
@@ -366,8 +366,10 @@ const SYSTEM = 'System drive'
 
 /** Internal system drive: pick a drive. One with YesNAS installed can just have its system updated, keeping everything on it */
 function DiskPage({ info, onBack, onNext }: { info: SetupInfo; onBack: () => void; onNext: (c: Choice) => void }) {
-  const list = info.disks.filter((d) => d.install || d.yesnas).sort(byBay)
-  const [picked, setPicked] = useState(() => (list.find((d) => d.yesnas) ?? list.find((d) => d.empty) ?? (list.length === 1 ? list[0] : undefined))?.id)
+  // a drive left from an array whose other drives are missing is shown greyed, and can be used only by formatting it
+  const list = info.disks.filter((d) => d.install || d.yesnas || d.array).sort(byBay)
+  const ready = list.filter((d) => !d.array)
+  const [picked, setPicked] = useState(() => (ready.find((d) => d.yesnas) ?? ready.find((d) => d.empty) ?? (ready.length === 1 ? ready[0] : undefined))?.id)
   const [format, setFormat] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -397,7 +399,7 @@ function DiskPage({ info, onBack, onNext }: { info: SetupInfo; onBack: () => voi
     <Panel
       title={t`Choose a drive to install YesNAS`}
       desc={t`YesNAS uses only a few GB. The remaining space is available for your data.`}
-      foot={<Foot onBack={onBack} onNext={() => void next()} next={keep ? t`Update system` : t`Continue`} off={!picked || busy} busy={busy} />}
+      foot={<Foot onBack={onBack} onNext={() => void next()} next={keep ? t`Update system` : t`Continue`} off={!picked || busy || (!!d?.array && !format)} busy={busy} />}
     >
       <div role="radiogroup" aria-label={t`Drives`} className="space-y-4">
         {list.map((x) => (
@@ -410,10 +412,23 @@ function DiskPage({ info, onBack, onNext }: { info: SetupInfo; onBack: () => voi
             tag={x.yesnas ? 'YesNAS' : undefined}
             sub={diskInfo(x)}
             meta={size(x.size)}
-            open={x.id === picked}
+            dim={!!x.array}
+            open={x.id === picked || !!x.array}
           >
+            {x.array && (
+              <div className="-mt-1 border-t border-edge/60 px-4 pt-4 pb-5 text-[13px] leading-5 sm:px-6">
+                <p className="mb-3 text-sub">{t`This drive belongs to the array ${x.array}.`}</p>
+                {/* ticking it also chooses the drive */}
+                <Checkbox checked={x.id === picked && format} onChange={(v) => (setPicked(x.id), setFormat(v))}>
+                  {t`Format this drive`}
+                </Checkbox>
+                <p className={cn('mt-1.5', x.id === picked && format ? 'text-orange-300' : 'text-sub')}>
+                  {x.id === picked && format ? t`What is left of the array on this drive will be erased` : t`Format it to install YesNAS here`}
+                </p>
+              </div>
+            )}
             {x.yesnas && (
-              <div className="-mt-1 border-t border-edge/60 px-6 pt-4 pb-5 text-[13px] leading-5">
+              <div className="-mt-1 border-t border-edge/60 px-4 pt-4 pb-5 text-[13px] leading-5 sm:px-6">
                 <Checkbox checked={x.id === picked && format} onChange={setFormat}>
                   {t`Format this drive`}
                 </Checkbox>
@@ -457,6 +472,7 @@ function Row({
   sub,
   meta,
   warn,
+  dim,
   open = on,
   children,
 }: {
@@ -469,13 +485,21 @@ function Row({
   sub?: ReactNode
   meta?: string
   warn?: string
+  /** can't be used as it is: greyed until chosen */
+  dim?: boolean
   open?: boolean
   children?: ReactNode
 }) {
   return (
     <div className={cn('rounded-2xl ring-inset transition-[box-shadow,background-color] duration-200', on ? 'bg-accent/[0.04] ring-2 ring-accent' : 'ring-1 ring-edge hover:ring-dash')}>
       {slot?.bay ? (
-        <button type="button" role="radio" aria-checked={on} onClick={onClick} className="flex w-full items-center gap-4 rounded-2xl px-6 py-5 text-left">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={on}
+          onClick={onClick}
+          className={cn('flex w-full items-center gap-3 rounded-2xl px-4 py-4 text-left transition-opacity sm:gap-4 sm:px-6 sm:py-5', dim && !on && 'opacity-45')}
+        >
           <span
             className={cn('grid size-11 shrink-0 place-items-center rounded-xl ring-1 ring-inset transition-colors', on ? 'bg-accent/10 text-accent ring-accent/30' : 'bg-field text-sub ring-edge')}
           >
@@ -497,7 +521,7 @@ function Row({
           )}
         </button>
       ) : (
-        <button type="button" role="radio" aria-checked={on} onClick={onClick} className="flex w-full items-center gap-2.5 rounded-2xl px-6 py-5 text-left">
+        <button type="button" role="radio" aria-checked={on} onClick={onClick} className="flex w-full items-center gap-2.5 rounded-2xl px-4 py-4 text-left sm:px-6 sm:py-5">
           <span className={cn('flex size-4 shrink-0 rounded-full border transition-all', on ? 'border-[5px] border-accent' : 'border-dash')} />
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2 text-[16px] font-medium">
@@ -846,10 +870,10 @@ function Restarting({ since, unplug }: { since: number; unplug: boolean }) {
 
 function Panel({ title, desc, wide, narrow, foot, children }: { title: string; desc?: ReactNode; wide?: boolean; narrow?: boolean; foot: ReactNode; children: ReactNode }) {
   return (
-    <div className="relative flex flex-1 justify-center px-6 pt-[clamp(8px,4vh,64px)] pb-4">
+    <div className="relative flex flex-1 justify-center px-5 pt-[clamp(8px,4vh,64px)] pb-4 sm:px-6">
       <div className={cn('w-full animate-rise', wide ? 'max-w-[960px]' : narrow ? 'max-w-[400px]' : 'max-w-[760px]')}>
-        <h1 className="text-center text-[clamp(30px,5vw,42px)] leading-tight font-semibold tracking-tight">{title}</h1>
-        {desc && <p className="mt-3 text-center text-[15px] leading-6 text-sub">{desc}</p>}
+        <h1 className="text-center text-[clamp(26px,5vw,42px)] leading-tight font-semibold tracking-tight text-balance">{title}</h1>
+        {desc && <p className="mt-3 text-center text-[14px] leading-6 text-pretty text-sub sm:text-[15px]">{desc}</p>}
         <div className="mt-[clamp(20px,4.5vh,40px)]">{children}</div>
         {foot}
       </div>

@@ -62,3 +62,27 @@ func TestOtherBootDisk(t *testing.T) {
 		t.Error(ids)
 	}
 }
+
+func TestStoppedArray(t *testing.T) {
+	member := func(md Block) Block {
+		return Block{Kname: "nvme0n1", Type: "disk", Size: 4e12, Fstype: "linux_raid_member", Label: "yesnas:yesnas-9fb17540", Children: []Block{md}}
+	}
+	for _, c := range []struct {
+		d    Block
+		want string
+	}{
+		{member(Block{Type: "raid1"}), "yesnas-9fb17540"},                               // its other drives are missing
+		{member(Block{Type: "raid1", Size: 4e12, Fstype: "btrfs"}), ""},                 // running
+		{member(Block{Type: "raid1", Mountpoints: []string{"/mnt/pool1"}}), ""},         // mounted
+		{Block{Type: "disk", Size: 4e12, Fstype: "btrfs"}, ""},                          // not in an array
+		{Block{Type: "disk", Size: 4e12, Tran: "usb", Fstype: "linux_raid_member"}, ""}, // a USB drive
+	} {
+		if got := c.d.StoppedArray(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.d, got, c.want)
+		}
+	}
+	// md127 here has no kernel state saying it is inactive
+	if got := member(Block{Kname: "md127", Type: "raid1"}).StoppedArray(); got != "" {
+		t.Errorf("counted as stopped without the kernel saying so: %q", got)
+	}
+}

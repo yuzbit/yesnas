@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"cmp"
 	"os"
 	"slices"
 	"strings"
@@ -73,6 +74,67 @@ func (d Block) Unused(tree []Block) bool {
 		return !slices.ContainsFunc(b.Children, func(c Block) bool { return !free(c) })
 	}
 	return free(d)
+}
+
+// StoppedArray is the name of the array this drive belongs to when that array isn't running, usually because its other drives
+// are missing. Nothing on the drive is in use then, so it can be erased once the array is stopped completely; see StopArrays.
+func (d Block) StoppedArray() string {
+	if d.Type != "disk" || d.Ro || d.Tran == "usb" || d.Size < minSystem {
+		return ""
+	}
+	name := ""
+	var free func(b Block) bool
+	free = func(b Block) bool {
+		if slices.ContainsFunc(b.Mountpoints, func(m string) bool { return m != "" }) {
+			return false
+		}
+		switch {
+		case b.Type == "disk" || b.Type == "part":
+			if b.Fstype == "linux_raid_member" && name == "" {
+				_, name, _ = strings.Cut(b.Label, ":")
+				name = cmp.Or(name, b.Label, "md")
+			}
+		case strings.HasPrefix(b.Type, "raid") || b.Type == "md":
+			if !stopped(b) {
+				return false
+			}
+		default:
+			return false
+		}
+		return !slices.ContainsFunc(b.Children, func(c Block) bool { return !free(c) })
+	}
+	if !free(d) || name == "" {
+		return ""
+	}
+	return name
+}
+
+// StoppedArrays lists the arrays on the drive that aren't running, to stop with mdadm --stop before erasing it.
+func (d Block) StoppedArrays() []string {
+	var out []string
+	var walk func(b Block)
+	walk = func(b Block) {
+		if (strings.HasPrefix(b.Type, "raid") || b.Type == "md") && stopped(b) && !slices.Contains(out, b.Kname) {
+			out = append(out, b.Kname)
+		}
+		for _, c := range b.Children {
+			walk(c)
+		}
+	}
+	walk(d)
+	return out
+}
+
+// stopped: an array that isn't running has no size and no file system, and the kernel says it is inactive
+func stopped(b Block) bool {
+	if b.Size != 0 || b.Fstype != "" {
+		return false
+	}
+	if b.Kname == "" { // in tests
+		return true
+	}
+	state, err := os.ReadFile("/sys/block/" + b.Kname + "/md/array_state")
+	return err == nil && strings.TrimSpace(string(state)) == "inactive"
 }
 
 func busyFS(tree []Block, uuid string) bool {
