@@ -2,15 +2,14 @@
 const line = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeLinejoin: 'round' } as const
 
 // the app icon in small: a USB stick carrying the YesNAS bars and dot (build/appicon.svg)
+// the YesNAS logo, as on the web interface (web/public/brand/logo.svg)
 export const logo = (
-  <svg width="18" height="18" viewBox="0 0 24 24">
-    <rect width="24" height="24" rx="5.5" fill="currentColor" opacity=".14" />
-    <rect x="9.6" y="3.4" width="4.8" height="3.6" rx=".6" fill="none" stroke="currentColor" strokeWidth="1" />
-    <rect x="7" y="6.6" width="10" height="14" rx="2" fill="currentColor" />
-    <rect x="9" y="10" width="6" height="1.5" rx=".75" fill="#0b0c0e" />
-    <rect x="9" y="12.6" width="6" height="1.5" rx=".75" fill="#0b0c0e" />
-    <rect x="9" y="15.2" width="3.4" height="1.5" rx=".75" fill="#0b0c0e" />
-    <circle cx="14.2" cy="15.95" r=".85" fill="#4c8dff" />
+  <svg width="18" height="18" viewBox="0 0 64 64">
+    <rect width="64" height="64" rx="15" fill="#EDEEF0" />
+    <rect x="16" y="18" width="32" height="7" rx="3.5" fill="#0B0C0E" />
+    <rect x="16" y="28.5" width="32" height="7" rx="3.5" fill="#0B0C0E" />
+    <rect x="16" y="39" width="20" height="7" rx="3.5" fill="#0B0C0E" />
+    <circle cx="44.5" cy="42.5" r="3.5" fill="#4C8DFF" />
   </svg>
 )
 export const sys = (
@@ -83,5 +82,47 @@ export const usbMark = (
 export const sd = (
   <svg width="20" height="20" viewBox="0 0 24 24" {...line} strokeWidth="1.4">
     <path d="M6 3h9l4 4v14H6z" />
+  </svg>
+)
+
+export const wifi = (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2 8.8a15 15 0 0 1 20 0" />
+    <path d="M5 12.6a10 10 0 0 1 14 0" />
+    <path d="M8.5 16.4a5 5 0 0 1 7 0" />
+    <circle cx="12" cy="20" r="0.9" fill="currentColor" />
+  </svg>
+)
+
+export const folder = (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+    <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l2 2.2h8.8A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" />
+    <path d="M3 10h18" />
+  </svg>
+)
+export const chev = (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 5l7 7-7 7" />
+  </svg>
+)
+export const arrow = (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 12h15M13 6l6 6-6 6" />
+  </svg>
+)
+export const x = (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+    <path d="M6 6l12 12M18 6L6 18" />
+  </svg>
+)
+
+// the YesNAS logo at list size, for YesNAS images
+export const yesnas = (
+  <svg width="24" height="24" viewBox="0 0 64 64">
+    <rect width="64" height="64" rx="15" fill="#EDEEF0" />
+    <rect x="16" y="18" width="32" height="7" rx="3.5" fill="#0B0C0E" />
+    <rect x="16" y="28.5" width="32" height="7" rx="3.5" fill="#0B0C0E" />
+    <rect x="16" y="39" width="20" height="7" rx="3.5" fill="#0B0C0E" />
+    <circle cx="44.5" cy="42.5" r="3.5" fill="#4C8DFF" />
   </svg>
 )

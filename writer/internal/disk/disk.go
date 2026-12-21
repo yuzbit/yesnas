@@ -25,4 +25,5 @@ var (
 	ErrGone        = errors.New("unplugged")
 	ErrChanged     = errors.New("changed")
 	ErrBusy        = errors.New("busy")
+	ErrNoVolume    = errors.New("novolume") // the written drive has no volume to keep the settings on
 )

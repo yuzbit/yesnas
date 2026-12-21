@@ -214,3 +214,39 @@ func Exists(ctx context.Context, d Drive) bool {
 	_, err := diskInfo(ctx, d.ID)
 	return err == nil
 }
+
+// Mount mounts the volume called name on the drive and returns where. Right after writing, macOS is still reading
+// the new partition table, so this waits for the volume to show up.
+func Mount(ctx context.Context, d Drive, name string) (string, error) {
+	deadline := time.Now().Add(45 * time.Second)
+	for {
+		var l struct {
+			AllDisksAndPartitions []struct {
+				Partitions []struct{ DeviceIdentifier, VolumeName, MountPoint string }
+			}
+		}
+		if err := diskutil(ctx, &l, "list", "-plist", "/dev/"+d.ID); err == nil {
+			for _, w := range l.AllDisksAndPartitions {
+				for _, p := range w.Partitions {
+					if p.VolumeName != name || !strings.HasPrefix(p.DeviceIdentifier, d.ID+"s") {
+						continue
+					}
+					if p.MountPoint != "" {
+						return p.MountPoint, nil
+					}
+					c, cancel := context.WithTimeout(ctx, 30*time.Second)
+					exec.CommandContext(c, "/usr/sbin/diskutil", "mount", "/dev/"+p.DeviceIdentifier).Run() // looked at again below
+					cancel()
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			return "", ErrNoVolume
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}

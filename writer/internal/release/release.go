@@ -86,10 +86,11 @@ type File struct {
 
 // Release is one verified image: the version it belongs to and the file to download.
 type Release struct {
-	Version string `json:"version"`
-	Build   int64  `json:"build"`
-	File    File   `json:"file"`
-	signed  Signed
+	Version     string `json:"version"`
+	Build       int64  `json:"build"`
+	PublishedAt string `json:"publishedAt"`
+	File        File   `json:"file"`
+	signed      Signed
 }
 
 // Verify checks the signature, then parses the release notes. If the signature is wrong the content is not looked at.
@@ -145,6 +146,44 @@ func Update(ctx context.Context, version string) (*Release, error) {
 	return r, nil
 }
 
+// History asks for the newest n stable images of a platform, newest first, the latest included. Each is signed
+// like the latest one and checked the same way; one that fails is left out rather than failing the list.
+func History(ctx context.Context, platform string, n int) ([]*Release, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	q := url.Values{"platform": {platform}, "limit": {fmt.Sprint(n)}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server+"/v1/"+App+"/stable/history?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, ErrOffline
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, ErrNotFound // a release center without the list yet
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%w: status %d", ErrOffline, res.StatusCode)
+	}
+	var body struct{ Releases []Signed }
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&body); err != nil {
+		return nil, ErrBadSignature
+	}
+	var out []*Release
+	for _, s := range body.Releases {
+		m, err := s.verify(App)
+		if err != nil {
+			continue
+		}
+		if r, err := pick(m, platform, s); err == nil {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 // BuildOf turns a version like 1.2.3 into its build number, 1002003, the way YesNAS numbers its builds.
 func BuildOf(version string) int64 {
 	var a, b, c int64
@@ -192,7 +231,7 @@ func pick(m Manifest, platform string, s Signed) (*Release, error) {
 	for _, f := range m.Files {
 		if f.Platform == platform && f.URL != "" && f.Size > 0 && len(f.SHA256) == 64 && safeName(f.Name) {
 			f.SHA256 = strings.ToLower(f.SHA256)
-			return &Release{Version: m.Version, Build: m.Build, File: f, signed: s}, nil
+			return &Release{Version: m.Version, Build: m.Build, PublishedAt: m.PublishedAt, File: f, signed: s}, nil
 		}
 	}
 	return nil, ErrNotFound

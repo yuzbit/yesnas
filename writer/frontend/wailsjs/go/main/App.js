@@ -18,8 +18,8 @@ export function ClearSource() {
   return window['go']['main']['App']['ClearSource']();
 }
 
-export function Download() {
-  return window['go']['main']['App']['Download']();
+export function Download(arg1) {
+  return window['go']['main']['App']['Download'](arg1);
 }
 
 export function Drives() {
@@ -34,6 +34,14 @@ export function RefreshLatest() {
   return window['go']['main']['App']['RefreshLatest']();
 }
 
-export function Write(arg1) {
-  return window['go']['main']['App']['Write'](arg1);
+export function Releases() {
+  return window['go']['main']['App']['Releases']();
+}
+
+export function WifiNetworks(arg1) {
+  return window['go']['main']['App']['WifiNetworks'](arg1);
+}
+
+export function Write(arg1, arg2) {
+  return window['go']['main']['App']['Write'](arg1, arg2);
 }

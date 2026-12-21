@@ -7,6 +7,10 @@
         <string>{{.Info.ProductName}}</string>
         <key>CFBundleExecutable</key>
         <string>{{.OutputFilename}}</string>
+        <key>NSLocationWhenInUseUsageDescription</key>
+        <string>macOS shows Wi-Fi network names only to apps allowed to use Location. YesNAS Writer uses them to list networks the NAS can join.</string>
+        <key>NSLocationUsageDescription</key>
+        <string>macOS shows Wi-Fi network names only to apps allowed to use Location. YesNAS Writer uses them to list networks the NAS can join.</string>
         <key>CFBundleIdentifier</key>
         <string>com.yesnas.writer</string>
         <key>CFBundleVersion</key>

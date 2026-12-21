@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { BrowserOpenURL } from '../wailsjs/runtime/runtime'
 import { backend, type Drive, type Latest, type LatestState, type Progress, type Source, type Update } from './backend'
-import { errText, fill, t } from './i18n'
+import { errText, fill, locale, t } from './i18n'
 import * as I from './icons'
+import { isSet, Settings, summary, type Preset } from './settings'
 
-type Screen = 'home' | 'writing' | 'done' | 'failed'
-type Sheet = null | 'pick' | 'confirm' | 'stop'
+type Screen = 'home' | 'settings' | 'writing' | 'done' | 'failed'
+type Sheet = null | 'source' | 'pick' | 'confirm' | 'stop'
+
+// bigger than any common USB stick: more likely a backup or external disk, so it is called out before erasing
+const big = (d: Drive) => d.size > 260e9
+
+// a publish date in the page's language, such as Dec 20, 2026
+function day(iso: string) {
+  const d = new Date(iso)
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })
+}
 
 // sizes in decimal units, as macOS shows them
 function size(n: number) {
@@ -35,6 +45,13 @@ export default function App() {
   const [sheet, setSheet] = useState<Sheet>(null)
   const [screen, setScreen] = useState<Screen>('home')
   const [update, setUpdate] = useState<Update | null>(null)
+  const [older, setOlder] = useState<Latest[]>([]) // earlier releases, once the release center lists them
+  const [want, setWant] = useState('') // the release to download; empty is the latest
+  const chosen = (want && older.find((r) => r.version === want)) || latest
+  // asked again each time the image list opens, so a release published meanwhile shows up
+  const loadOlder = () => { backend.olderReleases().then(setOlder, () => {}) }
+  useEffect(loadOlder, [])
+  const [preset, setPreset] = useState<Preset | null>(null) // first-boot settings, saved into config.ini after writing
 
   // once per launch: is there a newer YesNAS Writer? Failures stay silent.
   useEffect(() => {
@@ -85,18 +102,6 @@ export default function App() {
     }
   }, [screen, src])
 
-  const download = async () => {
-    setSrcErr(null)
-    setBusy(true)
-    setP(null)
-    try {
-      setSrc(await backend.download())
-    } catch (e) {
-      if (String(e) !== 'cancelled') setSrcErr(String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
   const choose = async () => {
     setSrcErr(null)
     setBusy(true)
@@ -116,9 +121,13 @@ export default function App() {
     setDrive(null)
   }
   const openPicker = () => {
-    setPending(drive?.id ?? drives.find((d) => !d.tooSmall)?.id ?? null)
+    // a drive the size of a disk is never picked for the user
+    setPending(drive?.id ?? drives.find((d) => !small(d) && !big(d))?.id ?? null)
     setSheet('pick')
   }
+  const need = src?.size ?? chosen?.size ?? 0
+  const [sure, setSure] = useState(false) // ticked to erase a big drive
+  const small = (d: Drive) => d.tooSmall || d.size < need
   const write = async () => {
     if (!drive) return
     setSheet(null)
@@ -126,7 +135,9 @@ export default function App() {
     setDrives([]) // listed again when back on the main screen
     setScreen('writing')
     try {
-      setEjected((await backend.write(drive.id)).ejected)
+      // the latest image is fetched (or its saved copy checked) as the first step of writing
+      if (!src) setSrc(await backend.download(want))
+      setEjected((await backend.write(drive.id, isSet(preset) ? preset : null)).ejected)
       setScreen('done')
     } catch (e) {
       setFailure(String(e))
@@ -140,7 +151,9 @@ export default function App() {
   }
 
   let view: ReactNode
-  if (screen === 'writing') view = <Writing p={p} drive={drive} onStop={() => setSheet('stop')} />
+  if (screen === 'settings')
+    view = <Settings initial={preset} onSave={(v) => { setPreset(v); setScreen('home') }} onCancel={() => setScreen('home')} />
+  else if (screen === 'writing') view = <Writing p={p} drive={drive} onStop={() => setSheet('stop')} />
   else if (screen === 'done')
     view = (
       <Result ok title={t.doneTitle} sub={ejected ? t.doneSub : t.doneSubEject} more={<Next />}>
@@ -156,9 +169,10 @@ export default function App() {
   else
     view = (
       <Home
-        latest={latest} latestErr={latestErr} loading={loading} src={src} srcErr={srcErr} busy={busy} p={p} drive={drive}
-        onDownload={download} onChoose={choose} onCancel={() => backend.cancel()} onChange={change}
-        onRetry={loadLatest} onPick={openPicker} onWrite={() => setSheet('confirm')}
+        latest={chosen} latestErr={latestErr} loading={loading} src={src} srcErr={srcErr} busy={busy} p={p} drive={drive}
+        onSource={() => { loadOlder(); setSheet('source') }} onChoose={choose} onCancel={() => backend.cancel()}
+        onRetry={loadLatest} onPick={openPicker} onWrite={() => { setSure(false); setSheet('confirm') }}
+        preset={preset} onSettings={() => setScreen('settings')}
       />
     )
 
@@ -167,7 +181,7 @@ export default function App() {
       <div className="tb">
         <div className="name">{I.logo}YesNAS</div>
       </div>
-      <div className="view" key={screen === 'home' ? 'home' : screen}>{view}</div>
+      <div className={`view ${screen === 'settings' ? 'full' : ''}`} key={screen === 'home' ? 'home' : screen}>{view}</div>
       {screen === 'home' && (
         <div className="ver">
           v{__APP_VERSION__}
@@ -176,6 +190,42 @@ export default function App() {
               {fill(t.newVersion, { v: update.version })}
             </a>
           )}
+        </div>
+      )}
+      {sheet === 'source' && (
+        <div className="scrim" onClick={(e) => e.target === e.currentTarget && setSheet(null)}>
+          <div className="sheet pick src">
+            <div className="srchead">
+              <h3>{t.srcTitle}</h3>
+              <button className="x" aria-label={t.cancel} onClick={() => setSheet(null)}>{I.x}</button>
+            </div>
+            <div className="list">
+              {[...(latest ? [latest] : []), ...older].map((r, i) => {
+                const on = src ? src.download && src.version === r.version : chosen?.version === r.version
+                return (
+                  <button key={r.version} className={`row ${on ? 'on' : ''}`}
+                    onClick={() => {
+                      // another release than the image already fetched (or a local file) is downloaded when writing
+                      if (src && !(src.download && src.version === r.version)) { backend.clearSource(); setSrc(null) }
+                      setWant(i === 0 ? '' : r.version)
+                      setSheet(null)
+                    }}>
+                    <span className="ri big">{I.yesnas}</span>
+                    <span className="n"><b>YesNAS {r.version}</b>
+                      <span>{i === 0 ? t.latestRel : t.olderRel}{r.publishedAt ? ` · ${day(r.publishedAt)}` : ''}</span></span>
+                    <span className="sz">{size(r.size)}</span>
+                    <span className="ck">{on ? I.check : null}</span>
+                  </button>
+                )
+              })}
+              {!latest && <div className="row dim">{props404(latestErr, loading)}</div>}
+            </div>
+            <button className="row local" onClick={() => { setSheet(null); choose() }}>
+              <span className="ri big">{I.folder}</span>
+              <span className="n"><b>{t.orFile}</b></span>
+              <span className="chev">{I.chev}</span>
+            </button>
+          </div>
         </div>
       )}
       {sheet === 'pick' && (
@@ -192,11 +242,11 @@ export default function App() {
             ) : (
               <div className="list">
                 {drives.map((d) => {
-                  const on = pending === d.id && !d.tooSmall
+                  const on = pending === d.id && !small(d)
                   return (
-                    <button key={d.id} className={`row ${on ? 'on' : ''}`} disabled={d.tooSmall} onClick={() => setPending(d.id)}>
+                    <button key={d.id} className={`row ${on ? 'on' : ''}`} disabled={small(d)} onClick={() => setPending(d.id)}>
                       <span className="ri">{d.bus === 'SD' ? I.sd : I.usbSmall}</span>
-                      <span className="n"><b>{d.name}</b><span>{d.tooSmall ? t.tooSmall : d.bus}</span></span>
+                      <span className="n"><b>{d.name}</b>{small(d) ? <span>{t.tooSmall}</span> : big(d) ? <span className="warn">{d.bus} · {t.bigTag}</span> : <span>{d.bus}</span>}</span>
                       <span className="sz">{size(d.size)}</span>
                       <span className="ck">{on ? I.check : null}</span>
                     </button>
@@ -208,7 +258,7 @@ export default function App() {
               <button className="pill line" onClick={() => setSheet(null)}>{t.cancel}</button>
               <button
                 className="pill"
-                disabled={!drives.some((d) => d.id === pending && !d.tooSmall)}
+                disabled={!drives.some((d) => d.id === pending && !small(d))}
                 onClick={() => {
                   setDrive(drives.find((d) => d.id === pending) ?? null)
                   setSheet(null)
@@ -234,10 +284,17 @@ export default function App() {
               <span className="di">{drive.bus === 'SD' ? I.sd : I.usbMark}</span>
               <span><b>{drive.name}</b><span>{size(drive.size)} · {drive.bus}</span></span>
             </div>
+            {big(drive) && (
+              <label className="bigwarn">
+                <input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} />
+                <span>{fill(t.bigWarn, { s: size(drive.size) })}</span>
+              </label>
+            )}
+            {isSet(preset) && <div className="hint set">{fill(t.ps.willSet, { s: summary(preset) })}</div>}
             <div className="hint">{t.passwordNext}</div>
             <div className="btns">
               <button className="pill line" autoFocus onClick={() => setSheet(null)}>{t.cancel}</button>
-              <button className="pill red" onClick={write}>{t.erase}</button>
+              <button className="pill red" disabled={big(drive) && !sure} onClick={write}>{t.erase}</button>
             </div>
           </div>
         </div>
@@ -263,115 +320,64 @@ export default function App() {
   )
 }
 
-function Ring({ v }: { v: number }) {
-  const r = 37.5
-  const c = 2 * Math.PI * r
-  return (
-    <svg className="ring" width="78" height="78">
-      <circle cx="39" cy="39" r={r} fill="none" stroke="var(--ink)" strokeWidth="1.5" strokeLinecap="round"
-        strokeDasharray={c} strokeDashoffset={c * (1 - v)} style={{ transition: 'stroke-dashoffset .2s linear' }} />
-    </svg>
-  )
+// what the image row says while nothing is known yet
+function props404(err: string | null, loading: boolean) {
+  return loading ? t.checkingLatest : errText(err ?? 'offline')
 }
 
-function Col(props: { state: '' | 'cur' | 'done'; icon: ReactNode; extra?: ReactNode; label: string; children: ReactNode }) {
+function Line(props: { icon: ReactNode; label: string; value?: ReactNode; sub?: ReactNode; onClick(): void; disabled?: boolean; accent?: boolean; on?: boolean }) {
   return (
-    <div className={`col ${props.state}`}>
-      <div className="icon">
-        {props.icon}
-        {props.extra}
-        {props.state === 'done' && <span className="tick">{I.tick}</span>}
-      </div>
-      <div className="lbl">{props.label}</div>
-      {props.children}
-    </div>
+    <button className={`hl ${props.accent ? 'accent' : ''} ${props.on ? 'on' : ''}`} disabled={props.disabled} onClick={props.onClick}>
+      <span className="li">{props.icon}</span>
+      <span className="ll">{props.label}</span>
+      <span className="lv">
+        <span className="lvv">{props.value}</span>
+        {props.sub && <span className="lvs">{props.sub}</span>}
+      </span>
+      <span className="chev">{I.chev}</span>
+    </button>
   )
 }
 
 function Home(props: {
   latest: Latest | null; latestErr: string | null; loading: boolean; src: Source | null; srcErr: string | null; busy: boolean
-  p: Progress | null; drive: Drive | null
-  onDownload(): void; onChoose(): void; onCancel(): void; onChange(): void; onRetry(): void; onPick(): void; onWrite(): void
+  p: Progress | null; drive: Drive | null; preset: Preset | null
+  onSettings(): void; onSource(): void; onChoose(): void; onCancel(): void; onRetry(): void; onPick(): void; onWrite(): void
 }) {
   const { latest, src, busy, p, drive } = props
-  const frac = p && p.total > 0 ? p.done / p.total : 0
-  let c1: ReactNode
+  // a saved image stays usable when the release center can't be reached; only with nothing known is it an error
+  const err = props.srcErr ?? (latest ? null : props.latestErr)
+  const waiting = !src && !latest && !err && props.loading
+
+  let value: ReactNode, sub: ReactNode = null
   if (busy) {
-    const what = p?.phase === 'download' ? t.downloading : t.checking
-    c1 = (
-      <Col state="cur" icon={I.sys} extra={<Ring v={frac} />} label={t.system}>
-        <div className="val">{Math.floor(frac * 100)}%</div>
-        <div className="cap">{[what, rate(p?.rate ?? 0)].filter(Boolean).join(' · ')}</div>
-        <div className="act"><button className="txt" onClick={props.onCancel}>{t.cancel}</button></div>
-      </Col>
-    )
+    // a local file is being checked
+    const frac = p && p.total > 0 ? p.done / p.total : 0
+    value = `${t.checking} ${Math.floor(frac * 100)}%`
+    sub = <a onClick={(e) => { e.stopPropagation(); props.onCancel() }}>{t.cancel}</a>
   } else if (src) {
-    c1 = (
-      <Col state="done" icon={I.sys} label={t.system}>
-        <div className="val" title={src.name}>{src.download ? `YesNAS ${src.version}` : src.name}</div>
-        {src.download ? <div className="cap ok">{t.verified}</div>
-          : src.official ? <div className="cap ok">{fill(t.official, { v: src.version })}</div>
-          : <div className="cap warn">{t.unofficial}</div>}
-        <div className="act"><button className="txt" onClick={props.onChange}>{t.change}</button></div>
-      </Col>
-    )
+    value = src.download ? `YesNAS ${src.version}` : src.name
+    sub = src.download || src.official ? null : <span className="warn">{t.unofficial}</span>
+  } else if (waiting) {
+    value = <span className="shim" style={{ width: 90 }} />
+  } else if (latest) {
+    value = `YesNAS ${latest.version}`
   } else {
-    // a saved image stays usable when the release center can't be reached; only with nothing known is it an error
-    const latestErr = latest ? null : props.latestErr
-    const err = props.srcErr ?? latestErr
-    const waiting = !latest && !latestErr && props.loading
-    c1 = (
-      <Col state="cur" icon={I.sys} label={t.system}>
-        {waiting ? (
-          <>
-            <div className="val"><span className="shim" style={{ width: 118 }} /></div>
-            <div className="cap"><span className="shim small" style={{ width: 58 }} /></div>
-          </>
-        ) : (
-          <>
-            <div className="val">{latest ? `YesNAS ${latest.version}` : 'YesNAS'}</div>
-            {err ? <div className="cap bad">{errText(err)}</div> : <div className="cap">{latest ? size(latest.size) : ' '}</div>}
-          </>
-        )}
-        <div className="act">
-          {err ? (
-            <button className="pill" onClick={latestErr && !props.srcErr ? props.onRetry : props.onDownload}>{t.retry}</button>
-          ) : (
-            <button className="pill" disabled={!latest} onClick={props.onDownload}>
-              {/* the label stays (hidden) under the spinner so the button keeps its width */}
-              {waiting ? <><span className="hide">{t.download}</span><span className="spin abs" /></> : t.download}
-            </button>
-          )}
-          <button className="txt" onClick={props.onChoose}>{t.orFile}</button>
-        </div>
-      </Col>
-    )
+    value = <span className="bad">{errText(err)}</span>
+    sub = <a onClick={(e) => { e.stopPropagation(); props.onRetry() }}>{t.retry}</a>
   }
-  const srcDone = !!src && !busy
-  const ready = srcDone && !!drive
+  const net = isSet(props.preset) ? props.preset : null
+  const ready = !busy && !!drive && (!!src || !!latest)
   return (
-    <div className="trio">
-      <div className={`link-line l1 ${srcDone ? 'on' : ''}`}><i /></div>
-      <div className={`link-line l2 ${ready ? 'on' : ''}`}><i /></div>
-      {c1}
-      {drive && srcDone ? (
-        <Col state="done" icon={I.usb} label={t.drive}>
-          <div className="val">{drive.name}</div>
-          <div className="cap">{size(drive.size)} · {drive.bus}</div>
-          <div className="act"><button className="txt" onClick={props.onPick}>{t.change}</button></div>
-        </Col>
-      ) : (
-        <Col state={srcDone ? 'cur' : ''} icon={I.usb} label={t.drive}>
-          <div className="val dim">—</div>
-          <div className="cap" />
-          <div className="act"><button className="pill" disabled={!srcDone} onClick={props.onPick}>{t.selectDrive}</button></div>
-        </Col>
-      )}
-      <Col state={ready ? 'cur' : ''} icon={I.bolt} label={t.write}>
-        <div className={`val ${ready ? '' : 'dim'}`}>{ready ? t.ready : '—'}</div>
-        <div className="cap" />
-        <div className="act"><button className="pill" disabled={!ready} onClick={props.onWrite}>{t.write}</button></div>
-      </Col>
+    <div className="home">
+      <div className="lines">
+        <Line icon={src && !src.download && !src.official ? I.sys : I.yesnas} label={t.imageLbl} value={value} sub={sub} onClick={props.onSource} on />
+        <Line icon={I.usb} label={t.driveLbl} value={drive ? drive.name : t.selectDrive} on={!!drive}
+          sub={drive ? `${size(drive.size)} · ${drive.bus}` : null} onClick={props.onPick} />
+        <Line icon={net ? I.tick : I.wifi} label={net ? t.ps.openSet : t.ps.open} accent={!net}
+          value={net ? summary(net) : null} onClick={props.onSettings} />
+      </div>
+      <button className="go" disabled={!ready} onClick={props.onWrite}>{t.write}{I.arrow}</button>
     </div>
   )
 }
@@ -379,12 +385,14 @@ function Home(props: {
 function Writing({ p, drive, onStop }: { p: Progress | null; drive: Drive | null; onStop(): void }) {
   const phase = p?.phase
   const frac = p && p.total > 0 && phase !== 'eject' ? p.done / p.total : phase === 'eject' ? 1 : 0
-  const status = phase === 'verify' ? t.verifying : phase === 'eject' ? t.ejecting : phase === 'write' ? t.writing : t.preparing
+  const status = phase === 'download' ? t.downloading : phase === 'check' || phase === 'hash' ? t.checking
+    : phase === 'verify' ? t.verifying : phase === 'settings' ? t.ps.saving : phase === 'eject' ? t.ejecting : phase === 'write' ? t.writing : t.preparing
   const left = p && p.rate > 0 && phase !== 'eject' ? seconds((p.total - p.done) / p.rate) : ''
   return (
     <>
-      <div className="huge">{Math.floor(frac * 100)}<small>%</small></div>
-      <div className={`track ${phase ? '' : 'wait'}`}><i style={{ width: `${frac * 100}%` }} /></div>
+      {/* each step (write, then verify) starts its own number and bar, instead of the bar running back from 100% to 0 */}
+      <div className="huge fresh" key={`n-${phase}`}>{Math.floor(frac * 100)}<small>%</small></div>
+      <div className={`track ${phase ? '' : 'wait'}`} key={`b-${phase}`}><i style={{ width: `${frac * 100}%` }} /></div>
       <div className="status">{status}{drive ? ` · ${drive.name}` : ''}</div>
       <div className="meta">
         {p && phase !== 'eject'

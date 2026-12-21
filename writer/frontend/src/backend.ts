@@ -1,25 +1,34 @@
+import type { Preset } from './settings'
 // The Go side, as bound by Wails. When the page runs in a plain browser during development (npm run dev),
 // a simulated backend stands in so the screens can be tried without the app.
 import * as Go from '../wailsjs/go/main/App'
-import { EventsOn } from '../wailsjs/runtime/runtime'
+import { BrowserOpenURL, EventsOn } from '../wailsjs/runtime/runtime'
 
-export interface Latest { version: string; build: number; name: string; size: number }
+export interface Latest { version: string; build: number; name: string; size: number; publishedAt?: string }
 export interface Source { name: string; size: number; official: boolean; version: string; download: boolean }
 export interface Drive { id: string; name: string; size: number; bus: string; tooSmall: boolean }
 export interface Update { version: string; url: string }
 /** What is known about the newest image: the one known so far, whether it is being fetched, why the last fetch failed. */
 export interface LatestState { latest: Latest | null; loading: boolean; error: string }
 export interface Written { seconds: number; ejected: boolean }
-export interface Progress { phase: 'check' | 'download' | 'hash' | 'write' | 'verify' | 'eject'; done: number; total: number; rate: number }
+/** A Wi-Fi network the Mac can see, strongest first. */
+export interface WifiNet { ssid: string; signal: number; secure: boolean; current: boolean }
+export interface Progress { phase: 'check' | 'download' | 'hash' | 'write' | 'verify' | 'settings' | 'eject'; done: number; total: number; rate: number }
 
 export interface Backend {
   latest(): Promise<LatestState>
   refreshLatest(): Promise<void>
-  download(): Promise<Source>
+  // version: one of olderReleases, or empty for the latest
+  download(version: string): Promise<Source>
   chooseFile(title: string): Promise<Source | null>
+  // quick: the networks the computer saw last, at once; otherwise a fresh scan, which takes a few seconds
+  wifiNetworks(quick: boolean): Promise<WifiNet[]>
+  openLocationSettings(): void
+  olderReleases(): Promise<Latest[]>
   clearSource(): Promise<void>
   drives(): Promise<Drive[]>
-  write(id: string): Promise<Written>
+  // net goes into config.ini on the drive after verifying; null leaves it as released
+  write(id: string, net: Preset | null): Promise<Written>
   cancel(): Promise<void>
   checkUpdate(version: string, lang: string): Promise<Update | null>
   onLatest(f: (s: LatestState) => void): () => void
@@ -29,11 +38,15 @@ export interface Backend {
 const real: Backend = {
   latest: () => Go.Latest() as Promise<LatestState>,
   refreshLatest: () => Go.RefreshLatest(),
-  download: () => Go.Download() as Promise<Source>,
+  download: (version) => Go.Download(version) as Promise<Source>,
   chooseFile: (title) => Go.ChooseFile(title) as Promise<Source | null>,
+  // not listed by the Go side yet: the network name is typed in
+  wifiNetworks: async (quick) => ((await Go.WifiNetworks(quick)) ?? []) as WifiNet[],
+  openLocationSettings: () => BrowserOpenURL('x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices'),
+  olderReleases: async () => ((await Go.Releases()) ?? []) as Latest[],
   clearSource: () => Go.ClearSource(),
   drives: () => Go.Drives().then((d) => (d ?? []) as Drive[]),
-  write: (id) => Go.Write(id) as Promise<Written>,
+  write: (id, net) => Go.Write(id, net as never) as Promise<Written>,
   cancel: () => Go.Cancel(),
   checkUpdate: (v, lang) => Go.CheckUpdate(v, lang).then((u) => (u ?? null) as Update | null),
   onLatest: (f) => EventsOn('latest', f),
@@ -59,14 +72,33 @@ function simulated(): Backend {
   let tries = 0
   const answer = () => onLatest?.(location.search.includes('offline') && tries++ < 1
     ? { latest: null, loading: false, error: 'offline' }
-    : { latest: { version: '0.7.1', build: 7001, name: 'yesnas-ubuntu-amd64-usb.img', size }, loading: false, error: '' })
+    : { latest: { version: '0.8.1', build: 8001, name: 'yesnas-ubuntu-amd64-usb.img', size, publishedAt: '2026-12-20T09:00:00Z' }, loading: false, error: '' })
   return {
     // ?slow shows the loading state for 3 s, ?offline the failure
     latest: async () => ({ latest: null, loading: true, error: '' }),
     refreshLatest: async () => { setTimeout(answer, 1500) },
-    download: async () => {
+    download: async (version) => {
       await run('download', size, 120e6)
-      return { name: 'yesnas-ubuntu-amd64-usb.img', size, official: true, version: '0.7.1', download: true }
+      return { name: 'yesnas-ubuntu-amd64-usb.img', size, official: true, version: version || '0.8.1', download: true }
+    },
+    olderReleases: async () => [
+      { version: '0.8.0', build: 8000, name: 'yesnas-ubuntu-amd64-usb.img', size: 1.0e9, publishedAt: '2026-12-16T09:00:00Z' },
+      { version: '0.7.1', build: 7001, name: 'yesnas-ubuntu-amd64-usb.img', size: 0.98e9, publishedAt: '2026-12-11T09:00:00Z' },
+      { version: '0.7.0', build: 7000, name: 'yesnas-ubuntu-amd64-usb.img', size: 0.97e9, publishedAt: '2026-12-08T09:00:00Z' },
+      { version: '0.6.2', build: 6002, name: 'yesnas-ubuntu-amd64-usb.img', size: 0.95e9, publishedAt: '2026-12-03T09:00:00Z' },
+      { version: '0.6.1', build: 6001, name: 'yesnas-ubuntu-amd64-usb.img', size: 0.95e9, publishedAt: '2026-11-28T09:00:00Z' },
+    ],
+    openLocationSettings: () => {},
+    wifiNetworks: async (quick) => {
+      if (location.search.includes('nolocation')) throw 'location'
+      await new Promise((r) => setTimeout(r, quick ? 50 : 2500))
+      return [
+        { ssid: 'HomeNet', signal: 92, secure: true, current: true },
+        { ssid: 'HomeNet-5G', signal: 80, secure: true, current: false },
+        { ssid: 'ChinaNet-A3F2', signal: 54, secure: true, current: false },
+        { ssid: 'Guest', signal: 41, secure: false, current: false },
+        { ssid: 'TP-LINK_7C21', signal: 22, secure: true, current: false },
+      ]
     },
     chooseFile: async () => {
       await run('hash', size, 600e6)
@@ -77,11 +109,14 @@ function simulated(): Backend {
       { id: 'disk7', name: 'SD Card', size: 512e6, bus: 'SD', tooSmall: true },
       { id: 'disk5', name: 'Kingston DataTraveler', size: 16e9, bus: 'USB', tooSmall: false },
       { id: 'disk4', name: 'SanDisk Ultra', size: 32e9, bus: 'USB', tooSmall: false },
+      { id: 'disk6', name: 'CT2000X9PROSSD9', size: 2000e9, bus: 'USB', tooSmall: false },
     ],
     write: async () => {
       await new Promise((r) => setTimeout(r, 800))
       await run('write', size, 90e6)
       await run('verify', size, 200e6)
+      emit({ phase: 'settings', done: 0, total: 1, rate: 0 })
+      await new Promise((r) => setTimeout(r, 900))
       emit({ phase: 'eject', done: 0, total: 1, rate: 0 })
       await new Promise((r) => setTimeout(r, 500))
       return { seconds: 17, ejected: true }

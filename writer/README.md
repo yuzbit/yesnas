@@ -1,7 +1,12 @@
 # YesNAS Writer
 
 A desktop app that writes the YesNAS system image to a USB drive: download the latest image from the release
-center (or pick a local `.img` / `.iso`), choose a drive, write, read back to verify, eject.
+center (or one of the five before it, or pick a local `.img` / `.iso`), choose a drive, write, read back to verify,
+eject.
+
+Network settings (Wi-Fi, a fixed wired address, the NAS's name) can be set before writing. After verifying, they go
+into `config.ini` on the drive's `YesNAS-USB` volume, which YesNAS reads when it starts; only the keys that were set
+change. Wi-Fi networks are listed with CoreWLAN, which macOS answers only for apps allowed to use Location.
 
 macOS only for now; Windows and Linux are planned (see `disk_other.go`, `open_other.go`).
 
@@ -15,6 +20,7 @@ macOS only for now; Windows and Linux are planned (see `disk_other.go`, `open_ot
 - Write access comes from macOS's `authopen`, which shows the system password prompt and hands back a file
   descriptor. Nothing in the app runs as root.
 - After writing, the drive is read back and must hash to the image's sha256.
+- A drive bigger than any common USB stick (over 260 GB) is marked, and erasing it needs an extra tick.
 
 ## Build
 

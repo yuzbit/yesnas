@@ -26,7 +26,7 @@ wails build -clean -platform darwin/universal
 sed -i '' '/^\/\/ replace github.com\/wailsapp/d' go.mod
 
 echo "== sign the app"
-codesign --force --deep --options runtime --timestamp -s "$SIGN_ID" "$APP"
+codesign --force --deep --options runtime --timestamp --entitlements build/darwin/entitlements.plist -s "$SIGN_ID" "$APP"
 codesign --verify --strict --deep "$APP"
 
 echo "== make the DMG"

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"yesnas/writer/internal/disk"
 	"yesnas/writer/internal/flash"
 	"yesnas/writer/internal/release"
+	"yesnas/writer/internal/settings"
+	"yesnas/writer/internal/wifi"
 )
 
 // App is what the window talks to. Paths never come from the page: the source is either the verified download
@@ -24,6 +27,7 @@ type App struct {
 
 	mu      sync.Mutex
 	rel     *release.Release
+	older   []*release.Release // earlier releases, from Releases
 	src     *Source
 	drives  []disk.Drive
 	cancel  context.CancelFunc
@@ -47,10 +51,11 @@ type Source struct {
 
 // Latest is the newest image in the release center.
 type Latest struct {
-	Version string `json:"version"`
-	Build   int64  `json:"build"`
-	Name    string `json:"name"`
-	Size    int64  `json:"size"`
+	Version     string `json:"version"`
+	Build       int64  `json:"build"`
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	PublishedAt string `json:"publishedAt"`
 }
 
 // Drive is a drive as the page shows it.
@@ -128,7 +133,7 @@ func (a *App) RefreshLatest() {
 }
 
 func latestOf(r *release.Release) *Latest {
-	return &Latest{Version: r.Version, Build: r.Build, Name: r.File.Name, Size: r.File.Size}
+	return &Latest{Version: r.Version, Build: r.Build, Name: r.File.Name, Size: r.File.Size, PublishedAt: r.PublishedAt}
 }
 
 // codes are the errors the page knows how to explain; anything else is shown as a general failure.
@@ -136,8 +141,11 @@ var codes = []error{
 	release.ErrOffline, release.ErrBadSignature, release.ErrNotFound, release.ErrDownload, release.ErrChecksum,
 	disk.ErrUnsupported, disk.ErrGone, disk.ErrChanged, disk.ErrBusy,
 	flash.ErrAuth, flash.ErrTooSmall, flash.ErrSourceChanged, flash.ErrVerify,
-	context.Canceled,
+	errSettings, wifi.ErrLocation, wifi.ErrNoWifi, context.Canceled,
 }
+
+// errSettings means the image was written and verified but the network settings could not be put on the drive.
+var errSettings = errors.New("settings")
 
 // code turns an error into the short code sent to the page, logging the details.
 func code(op string, err error) error {
@@ -224,10 +232,44 @@ func (a *App) CheckUpdate(version, lang string) *Update {
 	return &Update{Version: r.Version, URL: r.File.URL}
 }
 
-// Download fetches (or re-checks the cached copy of) the latest image and makes it the source.
-func (a *App) Download() (*Source, error) {
+// Releases lists earlier releases than the latest, newest first, at most five, for the image list.
+func (a *App) Releases() ([]Latest, error) {
+	l, err := release.History(a.ctx, release.Image, 6)
+	if err != nil {
+		return nil, code("history", err)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var top int64
+	if a.rel != nil {
+		top = a.rel.Build
+	} else if len(l) > 0 {
+		top = l[0].Build
+	}
+	a.older = nil
+	out := []Latest{}
+	for _, r := range l {
+		if r.Build < top && len(out) < 5 {
+			a.older = append(a.older, r)
+			out = append(out, *latestOf(r))
+		}
+	}
+	return out, nil
+}
+
+// Download fetches (or re-checks the cached copy of) an image and makes it the source: the latest when version is
+// empty, otherwise one of the earlier releases Releases listed.
+func (a *App) Download(version string) (*Source, error) {
 	a.mu.Lock()
 	r := a.rel
+	if version != "" && (r == nil || r.Version != version) {
+		r = nil
+		for _, o := range a.older {
+			if o.Version == version {
+				r = o
+			}
+		}
+	}
 	a.mu.Unlock()
 	if r == nil {
 		return nil, release.ErrOffline // the button is off until an image is known
@@ -347,7 +389,8 @@ type Written struct {
 }
 
 // Write erases the drive, writes the source, reads it back to verify and ejects it.
-func (a *App) Write(id string) (*Written, error) {
+// net holds the network settings to put in config.ini on the drive; nil or empty leaves the file as released.
+func (a *App) Write(id string, net *settings.Settings) (*Written, error) {
 	a.mu.Lock()
 	src := a.src
 	var drv *disk.Drive
@@ -364,15 +407,21 @@ func (a *App) Write(id string) (*Written, error) {
 	if drv.Size < src.Size {
 		return nil, flash.ErrTooSmall
 	}
+	if net != nil && net.Empty() {
+		net = nil
+	}
+	if net != nil && net.Check() != nil {
+		return nil, code("settings", fmt.Errorf("%w: %v", errSettings, net.Check()))
+	}
 	ctx, end, err := a.begin()
 	if err != nil {
 		return nil, err
 	}
 	defer end()
 	start := time.Now()
-	ejected, err := a.write(ctx, src, *drv)
+	ejected, err := a.write(ctx, src, *drv, net)
 	if err != nil {
-		if !errors.Is(err, flash.ErrAuth) && !errors.Is(err, disk.ErrChanged) && !disk.Exists(context.Background(), *drv) {
+		if !errors.Is(err, flash.ErrAuth) && !errors.Is(err, disk.ErrChanged) && !errors.Is(err, errSettings) && !disk.Exists(context.Background(), *drv) {
 			err = disk.ErrGone
 		}
 		return nil, code("write", err)
@@ -381,7 +430,7 @@ func (a *App) Write(id string) (*Written, error) {
 }
 
 // write does the work of Write and reports whether the drive could be ejected.
-func (a *App) write(ctx context.Context, src *Source, d disk.Drive) (bool, error) {
+func (a *App) write(ctx context.Context, src *Source, d disk.Drive, net *settings.Settings) (bool, error) {
 	// the drive must still be the one the user picked, and still not hold the system or the image
 	if err := disk.Recheck(ctx, d, src.path); err != nil {
 		return false, err
@@ -415,10 +464,53 @@ func (a *App) write(ctx context.Context, src *Source, d disk.Drive) (bool, error
 		return false, err
 	}
 	out.Close()
+	if net != nil {
+		runtime.EventsEmit(a.ctx, "progress", Progress{Phase: "settings", Done: 0, Total: 1})
+		if err := saveSettings(ctx, d, *net); err != nil {
+			return false, fmt.Errorf("%w: %v", errSettings, err)
+		}
+	}
 	runtime.EventsEmit(a.ctx, "progress", Progress{Phase: "eject", Done: 0, Total: 1})
 	if err := disk.Eject(ctx, d); err != nil {
 		log.Printf("eject: %v", err) // written and verified; the user can still eject it in Finder
 		return false, nil
 	}
 	return true, nil
+}
+
+// saveSettings puts the network settings into config.ini on the drive's YesNAS volume, which the user can write
+// once macOS has mounted it, and makes sure the change is on the drive before it is ejected.
+func saveSettings(ctx context.Context, d disk.Drive, net settings.Settings) error {
+	dir, err := disk.Mount(ctx, d, settings.Label)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "config.ini")
+	old, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(settings.Apply(string(old), net)); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// WifiNetworks lists the Wi-Fi networks in range for the network settings page. quick answers at once with the
+// networks the system saw last; the page asks again without it to scan.
+func (a *App) WifiNetworks(quick bool) ([]wifi.Network, error) {
+	l, err := wifi.List(a.ctx, quick)
+	if err != nil {
+		return nil, code("wifi", err)
+	}
+	return l, nil
 }

@@ -15,3 +15,5 @@ func Unmount(ctx context.Context, d Drive) error { return ErrUnsupported }
 func Eject(ctx context.Context, d Drive) error { return ErrUnsupported }
 
 func Exists(ctx context.Context, d Drive) bool { return false }
+
+func Mount(ctx context.Context, d Drive, name string) (string, error) { return "", ErrUnsupported }

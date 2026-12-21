@@ -18,8 +18,8 @@ func main() {
 	app := NewApp()
 	err := wails.Run(&options.App{
 		Title:            "YesNAS Writer",
-		Width:            700,
-		Height:           440,
+		Width:            540,
+		Height:           420,
 		DisableResize:    true, // a fixed size; with DisableZoom the green button does nothing
 		AssetServer:      &assetserver.Options{Assets: assets},
 		BackgroundColour: &options.RGBA{R: 0, G: 0, B: 0, A: 255},

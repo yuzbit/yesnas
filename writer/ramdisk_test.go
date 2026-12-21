@@ -5,12 +5,15 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"yesnas/writer/internal/disk"
 	"yesnas/writer/internal/flash"
 	"yesnas/writer/internal/release"
+	"yesnas/writer/internal/settings"
 )
 
 // TestRAMDisk downloads the latest image and writes it to an attached RAM disk, the way the app does but without
@@ -87,6 +90,27 @@ func TestRAMDisk(t *testing.T) {
 	}
 	t.Logf("wrote %d bytes in %s, verified in %s", r.File.Size, w.Round(time.Millisecond), time.Since(start).Round(time.Millisecond))
 	out.Close()
+	var net settings.Settings
+	net.Hostname = "ramtest"
+	net.Wifi.Enabled, net.Wifi.SSID, net.Wifi.Password, net.Wifi.Country = true, "Test Net", "example-pass", "CN"
+	start = time.Now()
+	if err := saveSettings(ctx, *d, net); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := disk.Mount(ctx, *d, settings.Label)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ini, err := os.ReadFile(filepath.Join(dir, "config.ini"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"enabled = true", "ssid = Test Net", "password = example-pass", "country = CN", "hostname = ramtest"} {
+		if !strings.Contains(string(ini), want) {
+			t.Fatalf("config.ini lacks %q:\n%s", want, ini)
+		}
+	}
+	t.Logf("settings saved in %s on %s", time.Since(start).Round(time.Millisecond), dir)
 	start = time.Now()
 	if err := disk.Eject(ctx, *d); err != nil {
 		t.Fatal(err)
