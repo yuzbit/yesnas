@@ -62,8 +62,13 @@ func each(b block, visit func(block)) {
 
 var oldNames = []struct{ fs, name string }{{"linux_raid_member", "RAID"}, {"isw_raid_member", "Motherboard RAID"}, {"ddf_raid_member", "RAID card"}, {"LVM2_member", "LVM"}, {"zfs_member", "ZFS"}, {"crypto_LUKS", "Encrypted partition"}}
 
-// old says what is left on the drive and confirms that clearing it will not affect anything else:
-// it is not the system drive, nothing on it is mounted, and it is not in the same LVM group as a drive in use. What can be deleted normally in a storage pool is not handled here.
+// old says what is on the drive and confirms that it can be erased: any drive but the system's own can be, along with the
+// storage pools on it, which are unmounted first. It refuses only the system drive, the pool the USB stick system is saved
+// on, and a drive grouped with another drive that is in use (an array, a multi-drive Btrfs or an LVM group), since erasing
+// it would break the pool still working there.
+// keptPool is storage.KeptPool, replaced in tests
+var keptPool = storage.KeptPool
+
 func old(tree []block, d block, pvs func() ([]pv, error)) (*storage.Old, error) {
 	switch {
 	case d.Type != "disk" || d.Ro:
@@ -74,30 +79,20 @@ func old(tree []block, d block, pvs func() ([]pv, error)) (*storage.Old, error) 
 		return nil, errors.New("This drive is already empty")
 	}
 	out := &storage.Old{With: []string{}}
-	parts, kinds, mine := 0, map[string]bool{}, map[string]bool{}
+	parts, kinds, mine, ids := 0, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	kept := keptPool()
 	var err error
 	each(d, func(b block) {
 		mine[b.Kname] = true
 		kinds[b.Fstype] = true
+		if b.UUID != "" {
+			ids[b.UUID] = true // the members of an array or a multi-drive Btrfs share it
+		}
 		if b.Type == "part" {
 			parts++
 		}
-		if slices.ContainsFunc(b.Mountpoints, func(m string) bool { return m != "" }) {
-			err = errors.New("This drive is in use and can't be erased")
-		}
-		// only what the storage page lists as a pool can be deleted there; a member of an array that isn't running
-		// shares the array's ID too, but nothing is listed for it, so it is wiped here
-		if err != nil || !b.Listed() {
-			return
-		}
-		t, e := find(tree, b.UUID)
-		if e != nil {
-			return
-		}
-		if len(t.mounts) > 0 { // when btrfs spans several drives, the mount point shows on only one of them
-			err = errors.New("This drive is in use and can't be erased")
-		} else if t.erasable() == nil {
-			err = errors.New("This drive belongs to a storage pool. Delete it from the pool instead.")
+		if kept != "" && b.UUID == kept {
+			err = errors.New("The system is saved on a storage pool on this drive, so it can't be erased")
 		}
 	})
 	if err != nil {
@@ -122,11 +117,11 @@ func old(tree []block, d block, pvs func() ([]pv, error)) (*storage.Old, error) 
 		}
 		linked, busy := false, o.System()
 		each(o, func(b block) {
-			linked = linked || mine[b.Kname] || slices.ContainsFunc(list, func(p pv) bool { return p.dev == b.Kname && groups[p.vg] })
+			linked = linked || mine[b.Kname] || b.UUID != "" && ids[b.UUID] || slices.ContainsFunc(list, func(p pv) bool { return p.dev == b.Kname && groups[p.vg] })
 			busy = busy || slices.ContainsFunc(b.Mountpoints, func(m string) bool { return m != "" })
 		})
 		if linked && busy {
-			return nil, fmt.Errorf("It's grouped with drive %s, which is in use, so it can't be erased", o.Kname)
+			return nil, fmt.Errorf("It's in a storage pool with drive %s, which is in use. Delete that pool first", o.Kname)
 		}
 		if linked {
 			out.With = append(out.With, o.Kname)

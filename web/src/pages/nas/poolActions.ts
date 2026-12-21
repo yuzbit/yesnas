@@ -161,7 +161,7 @@ export async function wipeDisk(d: Disk) {
   const others = d.old?.with.map((id) => diskOf(id)?.bay ?? id) ?? []
   const desc = [
     t`Everything on the drive will be permanently lost. This can't be undone.`,
-    d.old && t`Current contents: ${[d.old.what, ...inside].join(t`, @clause`)}`,
+    d.old && t`Current contents: ${(inside.length ? inside : [d.old.what]).join(t`, @clause`)}`,
     others.length > 0 && t`It's grouped with ${others.join(t`, `)}. After erasing, data on those drives may become unreadable too.`,
   ]
   if (
