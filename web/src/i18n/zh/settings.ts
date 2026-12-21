@@ -549,7 +549,7 @@ export default {
   'Check complete': '检查完成',
   'Install {0} updates?': '安装 {0} 个更新？',
   'Includes Docker, so all containers will restart briefly. ': '包含 Docker，更新时所有容器会短暂重启。',
-  "Don't shut down while installing. You can follow progress in background tasks.": '安装期间请不要关机，进度可以在后台任务里看。',
+  "Don't shut down while installing. This page shows the progress.": '安装期间请不要关机，进度会显示在这个页面上。',
   'Installing updates': '正在安装更新',
   '{0} security patches': '{0} 个安全补丁',
   'You can leave this page': '可以离开此页面',

@@ -2,6 +2,7 @@ import { createStore } from '../lib/store'
 import { toast } from '../lib/toast'
 import { disks } from './live'
 import { t } from '../lib/i18n'
+import { shownInPage } from './tasks'
 
 export type PoolAction =
   'mount' | 'unmount' | 'eject' | 'rename' | 'create' | 'format' | 'delete' | 'expand' | 'replace' | 'spare' | 'unspare' | 'scrub' | 'bench' | 'key' | 'test' | 'wipe' | 'system' | 'locate'
@@ -17,6 +18,8 @@ export async function manage(action: PoolAction, done: string, body: Body): Prom
   const id = body.pool ?? (action === 'create' ? 'new' : body.disks![0])
   if (poolBusy.get()[id]) return null
   poolBusy.set((b) => ({ ...b, [id]: DOING[action] ?? t`Please wait` }))
+  // the pool or drive shows it is busy right where it was clicked
+  shownInPage()
   const res = await fetch(`/api/v1/pools/${action}`, { method: 'POST', body: JSON.stringify(body) }).catch(() => null)
   const out = await res?.json().catch(() => null)
   poolBusy.set(({ [id]: _, ...rest }) => rest)

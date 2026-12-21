@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { host } from '../../../api/live'
+import { shownInPage } from '../../../api/tasks'
 import { checkRelease, installRelease, power, saveSystem, setBeta } from '../../../api/system'
 import { DialogRow, NavRow, SettingRow, SettingsPanel } from '../../../components/Settings'
 import { Dialog } from '../../../components/overlay'
@@ -38,15 +39,17 @@ export function Updates({ s }: Props) {
   // Check two things at once: YesNAS itself and system packages
   const check = async () => {
     setChecking(true)
+    shownInPage()
     await Promise.all([saveSystem('check-update', {}, t`Check complete`), r.can && checkRelease()])
     setChecking(false)
   }
   const install = async () => {
     const ok = await confirm({
       title: t`Install ${n} updates?`,
-      desc: (docker ? t`Includes Docker, so all containers will restart briefly. ` : '') + t`Don't shut down while installing. You can follow progress in background tasks.`,
+      desc: (docker ? t`Includes Docker, so all containers will restart briefly. ` : '') + t`Don't shut down while installing. This page shows the progress.`,
       confirmText: t`Install`,
     })
+    if (ok) shownInPage()
     if (ok) void saveSystem('upgrade', {}, t`Installing updates`, { updates: { ...u, running: true } })
   }
   const update = async () => {
@@ -57,6 +60,7 @@ export function Updates({ s }: Props) {
       confirmText: t`Update`,
     })
     if (!ok) return
+    shownInPage()
     setUpdating(true)
     if (!(await installRelease(r.build))) setUpdating(false) // On success, the whole page refreshes after the new version starts
   }

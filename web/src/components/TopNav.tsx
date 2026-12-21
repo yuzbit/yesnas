@@ -6,7 +6,7 @@ import { home } from '../api/files'
 import { host, tasks } from '../api/live'
 import type { Task } from '../api/types'
 import { uploading } from '../api/upload'
-import { aboutText, isRunning, useRunning, useTasks } from '../api/tasks'
+import { aboutText, fliesIn, isRunning, useRunning, useTasks } from '../api/tasks'
 import { appById, type AppId } from '../lib/apps'
 import { cn } from '../lib/cn'
 import { confirm } from '../lib/confirm'
@@ -382,7 +382,7 @@ function TaskChip() {
     const now = new Set(ids.split(' ').filter(Boolean))
     if (seen.current && [...now].some((id) => !seen.current!.has(id))) {
       const pop = () => setBump((b) => b + 1)
-      if (!anchor.current || !fly(anchor.current, pop)) pop()
+      if (!anchor.current || !fliesIn() || !fly(anchor.current, pop)) pop()
     }
     seen.current = new Set([...(seen.current ?? []), ...now])
   }, [ids])

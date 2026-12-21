@@ -12,6 +12,13 @@ export const appOf = (t: Task) => appById(APP[t.source] ?? 'settings')
 
 export const isRunning = (t: Task) => t.state === 'run'
 
+/** When the page that starts an action shows its progress itself (a spinner on the button, a busy row), the task it
+ * starts doesn't also fly into Background tasks; call this right before sending the request */
+let inPageAt = 0
+export const shownInPage = () => void (inPageAt = Date.now())
+/** A task that starts within this long of shownInPage belongs to that action */
+export const fliesIn = () => Date.now() - inPageAt > 15_000
+
 const going = (l: Task[] | null) => l?.filter((t) => isRunning(t) && !t.paused).length ?? 0
 /** Number in progress, paused ones excluded; re-render only when the count changes */
 export function useRunning() {
