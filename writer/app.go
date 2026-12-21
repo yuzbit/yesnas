@@ -15,6 +15,7 @@ import (
 
 	"yesnas/writer/internal/disk"
 	"yesnas/writer/internal/flash"
+	"yesnas/writer/internal/netcheck"
 	"yesnas/writer/internal/release"
 	"yesnas/writer/internal/settings"
 	"yesnas/writer/internal/wifi"
@@ -507,6 +508,14 @@ func saveSettings(ctx context.Context, d disk.Drive, net settings.Settings) erro
 
 // WifiNetworks lists the Wi-Fi networks in range for the network settings page. quick answers at once with the
 // networks the system saw last; the page asks again without it to scan.
+// CheckAddress looks at a fixed address on the local network before it is saved (see netcheck). nil means it
+// couldn't be checked.
+func (a *App) CheckAddress(address, router string) *netcheck.Result {
+	ctx, cancel := context.WithTimeout(a.ctx, 6*time.Second)
+	defer cancel()
+	return netcheck.Check(ctx, address, router)
+}
+
 func (a *App) WifiNetworks(quick bool) ([]wifi.Network, error) {
 	l, err := wifi.List(a.ctx, quick)
 	if err != nil {

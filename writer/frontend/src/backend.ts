@@ -12,6 +12,8 @@ export interface Update { version: string; url: string }
 export interface LatestState { latest: Latest | null; loading: boolean; error: string }
 export interface Written { seconds: number; ejected: boolean }
 /** A Wi-Fi network the Mac can see, strongest first. */
+/** What a look at the local network found for a fixed address; null when it couldn't be checked. */
+export interface AddrCheck { onNetwork: boolean; mine: boolean; inUse: boolean; routerSilent: boolean }
 export interface WifiNet { ssid: string; signal: number; secure: boolean; current: boolean }
 export interface Progress { phase: 'check' | 'download' | 'hash' | 'write' | 'verify' | 'settings' | 'eject'; done: number; total: number; rate: number }
 
@@ -23,6 +25,7 @@ export interface Backend {
   chooseFile(title: string): Promise<Source | null>
   // quick: the networks the computer saw last, at once; otherwise a fresh scan, which takes a few seconds
   wifiNetworks(quick: boolean): Promise<WifiNet[]>
+  checkAddress(address: string, router: string): Promise<AddrCheck | null>
   openLocationSettings(): void
   olderReleases(): Promise<Latest[]>
   clearSource(): Promise<void>
@@ -42,6 +45,7 @@ const real: Backend = {
   chooseFile: (title) => Go.ChooseFile(title) as Promise<Source | null>,
   // not listed by the Go side yet: the network name is typed in
   wifiNetworks: async (quick) => ((await Go.WifiNetworks(quick)) ?? []) as WifiNet[],
+  checkAddress: async (a, r) => ((await Go.CheckAddress(a, r)) ?? null) as AddrCheck | null,
   openLocationSettings: () => BrowserOpenURL('x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices'),
   olderReleases: async () => ((await Go.Releases()) ?? []) as Latest[],
   clearSource: () => Go.ClearSource(),
@@ -89,6 +93,13 @@ function simulated(): Backend {
       { version: '0.6.1', build: 6001, name: 'yesnas-ubuntu-amd64-usb.img', size: 0.95e9, publishedAt: '2026-11-28T09:00:00Z' },
     ],
     openLocationSettings: () => {},
+    // pretend this Mac is 192.168.1.20 on 192.168.1.0/24, with the router at .1 and a printer at .30
+    checkAddress: async (a, r) => {
+      await new Promise((x) => setTimeout(x, 700))
+      const ip = a.split('/')[0]
+      const on = ip.startsWith('192.168.1.')
+      return { onNetwork: on, mine: on && ip === '192.168.1.20', inUse: on && ['192.168.1.1', '192.168.1.30'].includes(ip), routerSilent: on && !!r && r !== '192.168.1.1' }
+    },
     wifiNetworks: async (quick) => {
       if (location.search.includes('nolocation')) throw 'location'
       await new Promise((r) => setTimeout(r, quick ? 50 : 2500))

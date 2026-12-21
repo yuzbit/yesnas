@@ -125,6 +125,29 @@ export namespace main {
 
 }
 
+export namespace netcheck {
+	
+	export class Result {
+	    onNetwork: boolean;
+	    mine: boolean;
+	    inUse: boolean;
+	    routerSilent: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Result(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.onNetwork = source["onNetwork"];
+	        this.mine = source["mine"];
+	        this.inUse = source["inUse"];
+	        this.routerSilent = source["routerSilent"];
+	    }
+	}
+
+}
+
 export namespace settings {
 	
 	export class Wifi {

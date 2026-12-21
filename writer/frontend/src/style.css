@@ -198,6 +198,12 @@ button:disabled { cursor: default; }
 .fld.bad input, .fld.bad textarea { border-color: var(--bad); }
 .fn, .fe { font-size: 11.5px; margin-top: 4px; color: var(--sub); }
 .fe { color: var(--bad); }
+.fw { font-size: 11.5px; margin-top: 4px; color: #f0a03c; }
+.fld.warned input { border-color: #f0a03c; }
+/* a typed name with a fixed .local after it */
+.suffix { position: relative; }
+.suffix input { width: 100%; padding-right: 64px; }
+.suffix span { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--sub); pointer-events: none; }
 .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--soft); border: 1px solid var(--line); }
 .seg button { height: 26px; padding: 0 14px; border-radius: 6px; font-size: 13px; color: var(--sub); }
 .seg button.on { background: var(--sheet); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }

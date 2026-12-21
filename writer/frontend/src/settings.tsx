@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { backend, type WifiNet } from './backend'
 import { fill, t } from './i18n'
+import { ipProblem, network, splitCidr } from './ipv4'
 
 export interface Preset {
   hostname: string
@@ -41,17 +42,36 @@ export function summary(p: Preset) {
 }
 
 const HOST = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i
-const IP = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/
-const CIDR = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}\/([1-9]|[12]\d|3[0-2])$/
+
+// what is wrong with one typed address, in words
+function ipText(s: string) {
+  const w = ipProblem(s)
+  return w === 'parts' ? t.ps.ipParts : w === 'range' ? t.ps.ipRange : ''
+}
+
+/** The fixed address as saved: a missing prefix becomes /24, the usual home network. */
+export function fullAddress(s: string) {
+  return s && !s.includes('/') ? `${s}/24` : s
+}
 
 /** The problem with each field that has one, keyed by field. */
 function problems(p: Preset) {
   const e: Record<string, string> = {}
   if (p.hostname && !HOST.test(p.hostname)) e.hostname = t.ps.badHost
   if (p.wired.mode === 'static') {
-    if (!CIDR.test(p.wired.address)) e.address = t.ps.badCidr
-    if (p.wired.gateway && !IP.test(p.wired.gateway)) e.gateway = t.ps.badIp
-    if (p.wired.dns && !p.wired.dns.split(/[\s,]+/).filter(Boolean).every((d) => IP.test(d))) e.dns = t.ps.badIp
+    const a = splitCidr(p.wired.address)
+    const net = !ipText(a.ip) && a.prefix >= 8 && a.prefix <= 30 ? network(a.ip, a.prefix) : null
+    if (!p.wired.address) e.address = t.ps.needIp
+    else if (ipText(a.ip)) e.address = ipText(a.ip)
+    else if (!net) e.address = t.ps.badPrefix
+    else if (a.ip === net.base || a.ip === net.last) e.address = fill(t.ps.netEdge, { v: a.ip })
+    if (p.wired.gateway) {
+      if (ipText(p.wired.gateway)) e.gateway = ipText(p.wired.gateway)
+      else if (net && p.wired.gateway === a.ip) e.gateway = t.ps.sameAsNas
+      else if (net && !net.contains(p.wired.gateway)) e.gateway = fill(t.ps.otherNet, { v: `${net.base}/${a.prefix}` })
+    }
+    const bad = p.wired.dns.split(/[\s,]+/).filter(Boolean).find((d) => ipText(d))
+    if (bad) e.dns = ipText(bad)
   }
   if (p.wifi.enabled) {
     if (!p.wifi.ssid.trim()) e.ssid = t.ps.needSsid
@@ -71,11 +91,38 @@ export function Settings({ initial, onSave, onCancel }: { initial: Preset | null
   const [tab, setTab] = useState<Tab>('wifi')
   // where each problem is, so Save can open the tab that has one
   const where: Record<string, Tab> = { ssid: 'wifi', wpass: 'wifi', address: 'wired', gateway: 'wired', dns: 'wired', hostname: 'name' }
-  const save2 = () => {
+  // Save first checks a fixed address on the network; what it finds is shown once, and Save then means "save anyway"
+  const [checking, setChecking] = useState(false)
+  const [warn, setWarn] = useState<{ key: string; w: Record<string, string> }>({ key: '', w: {} })
+  const key = `${fullAddress(p.wired.address)}|${p.wired.gateway}`
+  const warnings = p.wired.mode === 'static' && warn.key === key ? warn.w : {}
+  const save2 = async () => {
     const bad = Object.keys(e)
     if (bad.length) { setTried(true); setTab(where[bad[0]] ?? tab); return }
-    onSave(isSet(p) ? p : null)
+    const q = structuredClone(p)
+    q.wired.address = fullAddress(q.wired.address)
+    if (q.wired.mode === 'static' && warn.key !== key) {
+      setChecking(true)
+      const r = await backend.checkAddress(q.wired.address, q.wired.gateway).catch(() => null)
+      setChecking(false)
+      const w: Record<string, string> = {}
+      const net = splitCidr(q.wired.address)
+      if (r && !r.onNetwork) w.address = fill(t.ps.notChecked, { v: `${network(net.ip, net.prefix).base}/${net.prefix}` })
+      else if (r?.mine) w.address = t.ps.isMine
+      else if (r?.inUse) w.address = t.ps.inUse
+      if (r?.onNetwork && r.routerSilent) w.gateway = t.ps.routerSilent
+      if (Object.keys(w).length) { setWarn({ key, w }); setTab('wired'); return }
+    }
+    onSave(isSet(q) ? q : null)
   }
+  // once the address is right, the router and DNS start as the network's first address, where routers usually are
+  const fillRouter = () => set((q) => {
+    const a = splitCidr(q.wired.address)
+    if (ipProblem(a.ip) || !(a.prefix >= 8 && a.prefix <= 30)) return
+    const first = network(a.ip, a.prefix).first
+    if (!q.wired.gateway && first !== a.ip) q.wired.gateway = first
+    if (!q.wired.dns && q.wired.gateway && !ipProblem(q.wired.gateway)) q.wired.dns = q.wired.gateway
+  })
   const tabs: [Tab, string][] = [
     ['wifi', 'Wi‑Fi'],
     ['wired', t.ps.wired],
@@ -124,10 +171,10 @@ export function Settings({ initial, onSave, onCancel }: { initial: Preset | null
             {/* only a fixed address has fields; with Automatic the router hands one out */}
             {p.wired.mode === 'static' ? (
               <fieldset>
-                <Field label={t.ps.ipCidr} error={err('address')}>
-                  <input value={p.wired.address} placeholder={fill(t.ps.eg, { v: '192.168.1.50/24' })} spellCheck={false} onChange={(v) => set((q) => { q.wired.address = v.target.value.trim() })} />
+                <Field label={t.ps.ipCidr} error={err('address')} warn={warnings.address}>
+                  <input value={p.wired.address} placeholder={fill(t.ps.eg, { v: '192.168.1.50' })} spellCheck={false} onBlur={fillRouter} onChange={(v) => set((q) => { q.wired.address = v.target.value.trim() })} />
                 </Field>
-                <Field label={t.ps.gateway} error={err('gateway')}>
+                <Field label={t.ps.gateway} error={err('gateway')} warn={warnings.gateway}>
                   <input value={p.wired.gateway} placeholder={fill(t.ps.eg, { v: '192.168.1.1' })} spellCheck={false} onChange={(v) => set((q) => { q.wired.gateway = v.target.value.trim() })} />
                 </Field>
                 <Field label="DNS" error={err('dns')}>
@@ -140,27 +187,31 @@ export function Settings({ initial, onSave, onCancel }: { initial: Preset | null
           </>
         )}
         {tab === 'name' && (
-          <Field label={t.ps.hostname} error={err('hostname')} note={t.ps.hostnameNote}>
-            <input value={p.hostname} placeholder="yesnas" spellCheck={false} onChange={(v) => set((q) => { q.hostname = v.target.value.trim() })} />
+          <Field label={t.ps.hostname} error={err('hostname')} note={fill(t.ps.hostnameNote, { v: `${p.hostname || 'yesnas'}.local` })}>
+            {/* only the name is typed; .local is how it is found on the network */}
+            <div className="suffix">
+              <input value={p.hostname} placeholder="yesnas" spellCheck={false} onChange={(v) => set((q) => { q.hostname = v.target.value.trim().toLowerCase() })} />
+              <span>.local</span>
+            </div>
           </Field>
         )}
       </div>
       <div className="sfoot">
         {isSet(initial) && <button className="txt clear" onClick={() => onSave(null)}>{t.ps.clear}</button>}
         <button className="pill line" onClick={onCancel}>{t.cancel}</button>
-        <button className="pill" onClick={save2}>{t.ps.save}</button>
+        <button className="pill" disabled={checking} onClick={save2}>{checking ? t.ps.checking : t.ps.save}</button>
       </div>
     </div>
   )
 }
 
-function Field({ label, error, note, children }: { label: string; error?: string; note?: string; children: ReactNode }) {
+function Field({ label, error, warn, note, children }: { label: string; error?: string; warn?: string; note?: string; children: ReactNode }) {
   return (
-    <div className={`fld ${error ? 'bad' : ''}`}>
+    <div className={`fld ${error ? 'bad' : warn ? 'warned' : ''}`}>
       <label>{label}</label>
       <div className="fv">
         {children}
-        {error ? <div className="fe">{error}</div> : note ? <div className="fn">{note}</div> : null}
+        {error ? <div className="fe">{error}</div> : warn ? <div className="fw">{warn}</div> : note ? <div className="fn">{note}</div> : null}
       </div>
     </div>
   )
