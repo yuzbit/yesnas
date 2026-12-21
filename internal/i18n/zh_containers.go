@@ -3,6 +3,11 @@ package i18n
 // Chinese for containers.
 func init() {
 	Add(map[string]string{
+		// a download tried again after a brief registry failure
+		"Download interrupted. Trying again in %d seconds (attempt %d of %d)…": "下载中断，%d 秒后重试（第 %d 次，共 %d 次）…",
+		"Couldn't download %s: %w":                "下载 %s 失败：%w",
+		"Waiting for another download to finish…": "等待另一个下载完成…",
+
 		"Containers":                                  "容器",
 		"Invalid request":                             "请求格式不对",
 		"Unknown action":                              "没有这个操作",
@@ -27,6 +32,8 @@ func init() {
 		"Port %s is already used by %s":                            "端口 %s 已被 %s 使用",
 		"Port %s is already used by another program on the system": "端口 %s 已被系统里的其他程序使用",
 		"%s is already being installed":                            "正在安装 %s",
+		"Delete container %s":                                      "删除容器 %s",
+		"Delete project %s":                                        "删除项目 %s",
 		"Install %s":                                               "安装 %s",
 		"Couldn't install %s: %s":                                  "安装 %s 失败：%s",
 		"Installed %s":                                             "已安装 %s",

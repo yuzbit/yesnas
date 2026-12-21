@@ -1,9 +1,10 @@
 import { Place } from '../../api/place'
+import { Highlight } from '../../components/Highlight'
 import { useEdit } from '../../api/access'
 import { useEffect, useRef, useState } from 'react'
 import { deploy, engine, isUp, openWeb, pending, pendingOf, projectStatus, statusOf, webPort } from '../../api/docker'
 import { containerUsage, deploys } from '../../api/live'
-import type { Container, Deploy, Project } from '../../api/types'
+import type { Container, Deploy, Project, Usage } from '../../api/types'
 import { DataTable, type Column } from '../../components/DataTable'
 import { SearchInput, Segmented } from '../../components/form'
 import { Icon } from '../../components/Icon'
@@ -13,7 +14,8 @@ import { Stats } from '../../components/Stats'
 import { Badge, Bar, Button, CardTitle, Dot, EmptyState, IconButton } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { usePhone } from '../../lib/device'
-import { iconOf, projectIcon } from '../../lib/catalog'
+import { iconOf, ownIcon, projectIcon } from '../../lib/catalog'
+import { useOwnIcons } from '../../api/setup'
 import { bytes, dur, mem } from '../../lib/format'
 import { t } from '../../lib/i18n'
 import { dropQuery, useQueryParam } from '../../lib/router'
@@ -29,6 +31,30 @@ import { ProjectSheet } from './Stacks'
 type Row = { kind: 'project'; p: Project; name: string; cs: Container[]; open: boolean; deploy?: Deploy } | { kind: 'ct'; c: Container; child?: boolean; last?: boolean }
 
 const listOf = (r: Row) => (r.kind === 'ct' ? [r.c] : r.cs)
+
+type SortKey = 'name' | 'state' | 'ports' | 'cpu' | 'mem' | 'up'
+type Sort = { key: SortKey; dir: 'asc' | 'desc' } | null
+/** Numbers start high first (the busiest, the longest running); text starts A to Z */
+const firstDir = (key: SortKey) => (key === 'cpu' || key === 'mem' || key === 'up' ? 'desc' : 'asc')
+
+/** The value a project or container sorts by; a project adds up its containers */
+function sortValue(key: SortKey, name: string, cs: Container[], usage: Usage | null): string | number {
+  switch (key) {
+    case 'name':
+      return name
+    case 'state':
+      return cs.length ? cs.filter(isUp).length / cs.length : -1
+    case 'ports':
+      return Math.min(...cs.flatMap((c) => c.ports.map((p) => Number(p.host) || Infinity)), Infinity)
+    case 'cpu':
+    case 'mem':
+      return cs.reduce((a, c) => a + (usage?.[c.id]?.[key] ?? 0), 0)
+    case 'up': {
+      const starts = cs.flatMap((c) => c.startedAt || [])
+      return starts.length ? Date.now() - Math.min(...starts) : -1
+    }
+  }
+}
 
 /** Usage updates every 2 seconds, subscribed separately so the table need not re-render */
 function Usage({ of, field }: { of: Container[]; field: 'cpu' | 'mem' }) {
@@ -50,6 +76,7 @@ function Branch({ last }: { last?: boolean }) {
 }
 
 export function Containers({ cts, onHub, onEdit, onEditStack }: { cts: Container[]; onHub: (q: string) => void; onEdit: (c: Container) => void; onEditStack: (name: string) => void }) {
+  useOwnIcons()
   const edit = useEdit()
   const doing = useStore(pending)
   const docker = useStore(engine)
@@ -57,6 +84,9 @@ export function Containers({ cts, onHub, onEdit, onEditStack }: { cts: Container
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<'all' | 'running' | 'stopped'>('all')
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const [sort, setSort] = useState<Sort>(null)
+  // live usage only while sorting by it: otherwise the list would re-render on every update
+  const usage = useSelect(containerUsage, (all) => (sort?.key === 'cpu' || sort?.key === 'mem' ? all : null))
   const qid = useQueryParam('id')
   const qs = useQueryParam('stack')
   const [open, setOpen] = useState<string | null>(qid)
@@ -82,19 +112,47 @@ export function Containers({ cts, onHub, onEdit, onEditStack }: { cts: Container
   const byState = (c: Container) => filter === 'all' || (filter === 'running') === isUp(c)
   const hit = (c: Container) => byState(c) && `${c.name} ${c.image}`.toLowerCase().includes(needle)
 
-  // Projects first (expanded like directories), standalone containers after; auto-expand while searching
-  const rows: Row[] = []
+  // Projects first (expanded like directories), standalone containers after; auto-expand while searching.
+  // Sorted by a column, projects and standalone containers sort together, and a project's containers sort among themselves.
+  const order = <T extends { name: string; cs: Container[] }>(list: T[]) => {
+    if (!sort) return list
+    const at = new Map(list.map((x) => [x, sortValue(sort.key, x.name, x.cs, usage)]))
+    const sign = sort.dir === 'asc' ? 1 : -1
+    return [...list].sort((a, b) => {
+      const x = at.get(a)!
+      const y = at.get(b)!
+      const by = typeof x === 'string' || typeof y === 'string' ? String(x).localeCompare(String(y)) : x === y ? 0 : x < y ? -1 : 1
+      return by * sign || a.name.localeCompare(b.name)
+    })
+  }
+  type Unit = { name: string; cs: Container[]; p?: Project; kids: Container[] }
+  const units: Unit[] = []
   for (const p of projects) {
     const cs = cts.filter((c) => c.project === p.name)
     const named = !!needle && p.name.includes(needle)
     const kids = cs.filter((c) => (named ? byState(c) : hit(c)))
     if (!kids.length && (cs.length || filter !== 'all' || (needle && !named))) continue
-    const isOpen = !!needle || !collapsed.has(p.name)
-    const d = deps[p.name]
-    rows.push({ kind: 'project', p, name: p.name, cs, open: isOpen, deploy: d && !d.done ? d : undefined })
+    units.push({ name: p.name, cs, p, kids })
+  }
+  for (const c of cts) if (!c.project && hit(c)) units.push({ name: c.name, cs: [c], kids: [] })
+  const rows: Row[] = []
+  for (const u of order(units)) {
+    if (!u.p) {
+      rows.push({ kind: 'ct', c: u.cs[0] })
+      continue
+    }
+    const isOpen = !!needle || !collapsed.has(u.name)
+    const d = deps[u.name]
+    rows.push({ kind: 'project', p: u.p, name: u.name, cs: u.cs, open: isOpen, deploy: d && !d.done ? d : undefined })
+    const kids = order(u.kids.map((c) => ({ name: c.name, cs: [c] }))).map((k) => k.cs[0])
     if (isOpen) kids.forEach((c, i) => rows.push({ kind: 'ct', c, child: true, last: i === kids.length - 1 }))
   }
-  for (const c of cts) if (!c.project && hit(c)) rows.push({ kind: 'ct', c })
+  // a click sorts by the column; again turns it around; a third time goes back to the usual order
+  const sorter = (key: SortKey) => ({
+    dir: sort?.key === key ? sort.dir : null,
+    onClick: () =>
+      setSort((s) => (s?.key !== key ? { key, dir: firstDir(key) } : s.dir === firstDir(key) ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : null)),
+  })
 
   // The container is recreated on update or config change: the old one is renamed first, then replaced by the new one, and details follow by name
   const opened = useRef({ id: '', name: '' })
@@ -129,6 +187,7 @@ export function Containers({ cts, onHub, onEdit, onEditStack }: { cts: Container
       key: 'name',
       header: t`Name`,
       width: 'minmax(0,1.6fr)',
+      sort: sorter('name'),
       className: 'self-stretch',
       cell: (r) =>
         r.kind === 'project' ? (
@@ -172,14 +231,18 @@ export function Containers({ cts, onHub, onEdit, onEditStack }: { cts: Container
           <div className="flex min-w-0 items-center gap-3">
             {r.child && <Branch last={r.last} />}
             <span className="relative shrink-0">
-              <AppIcon slug={iconOf(r.c.image)} name={r.c.name} size={r.child ? 28 : 32} />
+              <AppIcon slug={ownIcon(r.c.project) ?? iconOf(r.c.image)} name={r.c.name} size={r.child ? 28 : 32} />
               <span className="absolute -right-0.5 -bottom-0.5 flex rounded-full bg-card p-[2px]">
                 <Dot tone={statusOf(r.c, pendingOf(doing, r.c)).dot} />
               </span>
             </span>
             <div className="min-w-0">
-              <div className={cn('truncate text-sm font-medium', !isUp(r.c) && 'text-sub')}>{r.c.name}</div>
-              <div className="mt-0.5 truncate font-mono text-[11px] text-mute max-md:hidden">{r.c.image}</div>
+              <div className={cn('truncate text-sm font-medium', !isUp(r.c) && 'text-sub')}>
+                <Highlight text={r.c.name} q={q} />
+              </div>
+              <div className="mt-0.5 truncate font-mono text-[11px] text-mute max-md:hidden">
+                <Highlight text={r.c.image} q={q} />
+              </div>
             </div>
           </div>
         ),
@@ -189,6 +252,7 @@ export function Containers({ cts, onHub, onEdit, onEditStack }: { cts: Container
       header: t`Status`,
       width: '96px',
       show: 'sm',
+      sort: sorter('state'),
       cell: (r) => {
         const st = r.kind === 'ct' ? statusOf(r.c, pendingOf(doing, r.c)) : projectStatus(r.cs, doing[r.name], r.deploy)
         return <Badge tone={st.tone}>{st.label}</Badge>
@@ -199,6 +263,7 @@ export function Containers({ cts, onHub, onEdit, onEditStack }: { cts: Container
       header: t`Ports`,
       width: 'minmax(0,1fr)',
       show: 'lg',
+      sort: sorter('ports'),
       cell: (r) => {
         if (r.kind === 'ct') return <span className="truncate font-mono text-xs text-sub">{r.c.ports.map((p) => `${p.host}:${p.container}`).join('  ') || '—'}</span>
         if (r.deploy) return <Bar pct={r.deploy.pct} tone="bg-accent" className="w-full max-w-40" thin />
@@ -212,6 +277,7 @@ export function Containers({ cts, onHub, onEdit, onEditStack }: { cts: Container
       width: field === 'cpu' ? '64px' : '80px',
       align: 'right',
       show: 'md',
+      sort: sorter(field),
       cell: (r) => (
         <span className={cn('font-mono text-xs', r.kind === 'project' ? 'text-ink-2' : 'text-sub')}>
           <Usage of={listOf(r)} field={field} />
@@ -224,6 +290,7 @@ export function Containers({ cts, onHub, onEdit, onEditStack }: { cts: Container
       width: '80px',
       align: 'right',
       show: 'xl',
+      sort: sorter('up'),
       cell: (r) => {
         const starts = listOf(r).flatMap((c) => c.startedAt || [])
         return <span className="text-xs text-sub">{starts.length ? dur(Date.now() - Math.min(...starts)) : '—'}</span>

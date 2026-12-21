@@ -1,31 +1,162 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Highlight } from '../../components/Highlight'
 import { useEdit } from '../../api/access'
-import { Field, Input, SearchInput } from '../../components/form'
+import { Checkbox, Field, Input, SearchInput } from '../../components/form'
 import { Icon } from '../../components/Icon'
 import { ICON } from '../../components/icons'
 import { Dialog } from '../../components/overlay'
 import { PathInput } from '../../components/PathPicker'
 import { YamlView } from '../../components/Yaml'
-import { Button, Callout, Dot, EmptyState, List } from '../../components/ui'
+import { Button, Callout, Dot, EmptyState, List, Spinner } from '../../components/ui'
 import { checkYaml, deploy, installApp, openWeb, projectStatus, SELF, webPort } from '../../api/docker'
-import { deploys } from '../../api/live'
+import { uninstall } from './menus'
+import { containers, deploys } from '../../api/live'
 import { sharing } from '../../api/sharing'
 import type { Container, Deploy, Engine } from '../../api/types'
-import { appFor, CATALOG, CATEGORIES, composeFor, initialEnv, projectIcon, repoOf, type CatalogApp } from '../../lib/catalog'
+import { appFor, CATALOG, CATEGORIES, composeFor, initialEnv, ownIcons, projectIcon, repoOf, type CatalogApp } from '../../lib/catalog'
 import { cn } from '../../lib/cn'
+import { request } from '../../lib/http'
+import { Place } from '../../api/place'
 import { dropQuery, navigate, useQueryParam } from '../../lib/router'
 import { useStore } from '../../lib/store'
 import { toast } from '../../lib/toast'
-import { t } from '../../lib/i18n'
+import { isEn, t } from '../../lib/i18n'
 import { AppIcon } from './AppIcon'
 import { useLast } from '../../lib/hooks'
+import { addFirstApp, firstApps, useOwnIcons, type FirstApp } from '../../api/setup'
+import { appHref, loadWebApps, webApps } from '../../api/webapps'
 
 type State = { deploy?: Deploy; installed?: Container }
 
-/** Open the web page; the port is the one the container actually maps */
+/** The port the container actually maps for the app's web page */
+const portOf = (a: CatalogApp, c: Container) => c.ports.find((p) => p.container === (a.containerPort ?? a.port))?.host ?? webPort(c)
+
+/** Open the web page */
 const open = (a: CatalogApp, c: Container) => {
-  const port = c.ports.find((p) => p.container === (a.containerPort ?? a.port))?.host ?? webPort(c)
+  const port = portOf(a, c)
   if (port) openWeb(port, a.path)
+}
+
+/** Ports whose web page has answered: once it has, the app counts as ready */
+const readyPorts = new Set<number>()
+
+/** Whether the app's web page answers yet. An app runs a while before its page does, so the server is asked every two seconds until it answers */
+function useReady(a: CatalogApp, c?: Container) {
+  const port = c?.state === 'running' ? (portOf(a, c) ?? 0) : 0
+  const [ok, setOk] = useState(() => readyPorts.has(port))
+  useEffect(() => {
+    if (!port || readyPorts.has(port)) return setOk(!!port)
+    setOk(false)
+    let gone = false
+    let id = 0
+    const ask = () =>
+      request<{ ready: boolean }>(`/api/v1/containers/ready?port=${port}`)
+        .then(
+          (r) => r.ready,
+          () => false,
+        )
+        .then((r) => {
+          if (gone) return
+          if (r) {
+            readyPorts.add(port)
+            setOk(true)
+          } else id = window.setTimeout(ask, 2000)
+        })
+    void ask()
+    return () => {
+      gone = true
+      clearTimeout(id)
+    }
+  }, [port])
+  return ok
+}
+
+/** Open, or Starting… until the web page answers */
+function OpenPill({ a, c }: { a: CatalogApp; c: Container }) {
+  return useReady(a, c) ? (
+    <Pill tone="open" onClick={() => open(a, c)}>
+      {t`Open`}
+    </Pill>
+  ) : (
+    <Starting />
+  )
+}
+function Starting() {
+  return (
+    <span className="flex h-7 items-center gap-1.5 px-1 text-xs text-mute">
+      <Spinner size={12} />
+      {t`Starting…`}
+    </span>
+  )
+}
+function OpenButton({ a, c }: { a: CatalogApp; c: Container }) {
+  const ok = useReady(a, c)
+  return (
+    <Button variant="primary" icon={ok ? ICON.external : undefined} disabled={!ok} onClick={() => open(a, c)}>
+      {ok || c.state !== 'running' ? t`Open` : t`Starting…`}
+    </Button>
+  )
+}
+
+/** How long to wait for a just-installed app's page before giving up on announcing it */
+const READY_WAIT = 5 * 60_000
+
+/** Asks the server every two seconds whether the port's page answers, until it does or time runs out */
+async function untilReady(port: number, until: number) {
+  while (Date.now() < until) {
+    const ok = await request<{ ready: boolean }>(`/api/v1/containers/ready?port=${port}`).then(
+      (r) => r.ready,
+      () => false,
+    )
+    if (ok) return true
+    await new Promise((r) => setTimeout(r, 2000))
+  }
+  return false
+}
+
+/** Installs being followed, by name. Progress is in Background tasks; a notice at the bottom right only says how it ended:
+ * the error, or an Open button once the app's page answers. Kept outside the page, so it goes on after leaving it */
+const notices = new Map<string, string>()
+let watching = false
+function follow(name: string, app: string) {
+  if (notices.has(name)) return
+  notices.set(name, app)
+  if (watching) return
+  watching = true
+  const tick = () => {
+    const deps = deploys.get()
+    for (const [n, app] of notices) {
+      const d = deps[n]
+      if (!d?.done) continue
+      notices.delete(n)
+      if (d.error) toast(t`Couldn't install ${n}`, { desc: d.error, tone: 'bad', duration: 10_000 })
+      else void announce(n, app)
+    }
+  }
+  deploys.subscribe(tick)
+  tick()
+}
+
+/** The install finished: wait for the app's page, then offer to open it */
+async function announce(name: string, appId: string) {
+  const a = CATALOG.find((x) => x.id === appId)
+  const until = Date.now() + READY_WAIT
+  let c: Container | undefined
+  while (a && Date.now() < until && !(c = containers.get()?.find((x) => x.name === name && x.state === 'running')))
+    await new Promise((r) => setTimeout(r, 1000))
+  const port = a && c ? portOf(a, c) : undefined
+  if (!a || !c || !port || !(await untilReady(port, until))) {
+    toast(t`Installed ${name}`, { tone: 'ok', duration: 5000 })
+    return
+  }
+  readyPorts.add(port)
+  const ct = c
+  toast(t`${a.name} is ready`, {
+    desc: t`Its web page is up`,
+    tone: 'ok',
+    duration: 0,
+    action: { label: t`Open`, onClick: () => open(a, ct) },
+  })
 }
 
 export function Store({ docker, cts, onCompose }: { docker: Engine; cts: Container[]; onCompose: () => void }) {
@@ -37,11 +168,21 @@ export function Store({ docker, cts, onCompose }: { docker: Engine; cts: Contain
   useEffect(() => {
     const ended = Object.keys(started).filter((n) => deps[n]?.done)
     if (!ended.length) return
-    for (const n of ended)
-      if (deps[n].error) toast.error(t`Couldn't install ${n}`, { desc: deps[n].error, duration: 10000 })
-      else toast.ok(t`Installed ${n}`)
+    // the notice says how it ended and when the app is ready (see follow)
     setStarted((m) => Object.fromEntries(Object.entries(m).filter(([n]) => !ended.includes(n))))
   }, [deps, started])
+  useEffect(() => Object.keys(started).forEach((n) => !deps[n]?.done && follow(n, started[n])), [deps, started])
+  // An install already running on the server, started before this page was opened (another page, a refresh, another browser):
+  // found by its name, which is the app's id or the id with a number
+  useEffect(() => {
+    const found = Object.keys(deps).flatMap((n) => {
+      if (deps[n].done || started[n]) return []
+      const a = apps.find((a) => n === a.id || (n.startsWith(`${a.id}-`) && /^\d+$/.test(n.slice(a.id.length + 1))))
+      return a && !cts.some((c) => repoOf(c.image) === a.image) ? [[n, a.id]] : []
+    })
+    if (found.length) setStarted((m) => ({ ...m, ...Object.fromEntries(found) }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deps])
   const stateOf = (a: CatalogApp): State => {
     const name = Object.keys(started).find((n) => started[n] === a.id && deps[n] && !deps[n].done)
     return { deploy: name ? deps[name] : undefined, installed: cts.find((c) => repoOf(c.image) === a.image) }
@@ -58,6 +199,8 @@ export function Store({ docker, cts, onCompose }: { docker: Engine; cts: Contain
     needle ? `${a.name} ${a.desc} ${a.category} ${a.image} ${a.dev}`.toLowerCase().includes(needle) : cat === t`Featured` ? a.featured : cat === t`All` || a.category === cat,
   )
   const mine = !needle && cat === t`Installed`
+  const ours = useFirstApps()
+  const ourList = ours.filter((a) => (needle ? `${text(a.name)} ${text(a.desc)}`.toLowerCase().includes(needle) : cat === t`Featured` || cat === t`All`))
 
   return (
     <div className="space-y-6">
@@ -79,10 +222,13 @@ export function Store({ docker, cts, onCompose }: { docker: Engine; cts: Contain
 
       {mine ? (
         <Installed cts={cts} />
-      ) : list.length ? (
+      ) : list.length || ourList.length ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          {ourList.map((a) => (
+            <OurCard key={a.id} a={a} deploy={deps[a.id]?.done ? undefined : deps[a.id]} q={q} />
+          ))}
           {list.map((a) => (
-            <AppCard key={a.id} a={a} state={stateOf(a)} onOpen={() => setDetail(a.id)} />
+            <AppCard key={a.id} a={a} state={stateOf(a)} q={q} onOpen={() => setDetail(a.id)} />
           ))}
         </div>
       ) : (
@@ -141,7 +287,7 @@ function Installed({ cts }: { cts: Container[] }) {
         const port = cs.map(webPort).find(Boolean)
         const view = () => navigate(`#/apps?tab=containers&${cs[0].project ? `stack=${encodeURIComponent(name)}` : `id=${cs[0].id}`}`)
         return (
-          <article key={name} className="card group flex cursor-pointer items-center gap-3.5 p-4 transition-colors hover:border-dash hover:bg-hover/40" onClick={view}>
+          <article key={name} className="card card-pad group flex cursor-pointer items-center gap-3.5 transition-colors hover:border-dash hover:bg-hover/40" onClick={view}>
             <AppIcon slug={projectIcon(cs)} name={name} size={48} />
             <div className="min-w-0 flex-1">
               <h3 className="truncate text-[15px] leading-6 font-semibold">{name}</h3>
@@ -163,15 +309,17 @@ function Installed({ cts }: { cts: Container[] }) {
   )
 }
 
-function AppCard({ a, state, onOpen }: { a: CatalogApp; state: State; onOpen: () => void }) {
+function AppCard({ a, state, q, onOpen }: { a: CatalogApp; state: State; q: string; onOpen: () => void }) {
   const running = state.installed?.state === 'running'
   return (
-    <article className="card group flex cursor-pointer items-start gap-3.5 p-4 transition-colors hover:border-dash hover:bg-hover/40" onClick={onOpen}>
+    <article className="card card-pad group flex cursor-pointer items-start gap-3.5 transition-colors hover:border-dash hover:bg-hover/40" onClick={onOpen}>
       <AppIcon slug={a.icon} name={a.name} size={48} className="transition-transform duration-300 group-hover:scale-[1.04]" />
       <div className="min-w-0 flex-1">
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
-            <h3 className="truncate text-[15px] leading-6 font-semibold">{a.name}</h3>
+            <h3 className="truncate text-[15px] leading-6 font-semibold">
+              <Highlight text={a.name} q={q} />
+            </h3>
             <div className="truncate text-xs text-sub">
               {a.category} · {a.dev}
             </div>
@@ -184,7 +332,7 @@ function AppCard({ a, state, onOpen }: { a: CatalogApp; state: State; onOpen: ()
               </span>
             ) : state.installed ? (
               running ? (
-                <Pill onClick={() => open(a, state.installed!)}>{t`Open`}</Pill>
+                <OpenPill a={a} c={state.installed} />
               ) : (
                 <span className="flex h-7 items-center text-xs text-mute">{t`Installed`}</span>
               )
@@ -193,16 +341,132 @@ function AppCard({ a, state, onOpen }: { a: CatalogApp; state: State; onOpen: ()
             )}
           </div>
         </div>
-        <p className="mt-2 line-clamp-2 text-[13px] leading-5 text-sub">{a.desc}</p>
+        <p className="mt-2 line-clamp-2 text-[13px] leading-5 text-sub">
+          <Highlight text={a.desc} q={q} />
+        </p>
       </div>
     </article>
   )
 }
 
 /** Lightweight action button on a card (App Store style pill) */
-function Pill({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+const text = (v: Record<string, string>) => (isEn ? v.en : v.zh || v.en) ?? ''
+
+/** YesNAS's own apps, the ones offered in setup, as the release center lists them; checked again while one is installing */
+function useFirstApps() {
+  const [apps, setApps] = useState<FirstApp[]>([])
+  const was = useRef<Record<string, string | undefined>>({})
+  useEffect(() => {
+    let stop = false
+    let timer = 0
+    const load = () =>
+      firstApps().then(
+        (list) => {
+          if (stop) return
+          for (const a of list) {
+            if (was.current[a.id] === 'installing' && a.state === 'installed') {
+              void loadWebApps()
+              toast(t`Installed ${text(a.name)}`, { tone: 'ok', duration: 5000 })
+            }
+            was.current[a.id] = a.state
+          }
+          setApps(list)
+          if (list.some((a) => a.state === 'installing')) timer = window.setTimeout(load, 3000)
+        },
+        () => {},
+      )
+    load()
+    const again = () => (clearTimeout(timer), load())
+    window.addEventListener('yesnas:first-app', again)
+    return () => {
+      stop = true
+      clearTimeout(timer)
+      window.removeEventListener('yesnas:first-app', again)
+    }
+  }, [])
+  return apps
+}
+
+/** One of YesNAS's own apps: Install, its progress, then Open, which shows it inside YesNAS */
+function OurCard({ a, deploy, q }: { a: FirstApp; deploy?: Deploy; q: string }) {
+  useOwnIcons()
+  const web = useStore(webApps).some((w) => w.id === a.id)
+  const [asked, setAsked] = useState(false)
+  const name = text(a.name)
+  // shown inside YesNAS counts too, whatever its project is called
+  const installed = a.state === 'installed' || (web && a.state !== 'installing')
+  const open = () => navigate(appHref(a.id))
+  const install = () => {
+    setAsked(true)
+    addFirstApp(a.id).then(
+      () => window.dispatchEvent(new Event('yesnas:first-app')),
+      (e: Error) => (setAsked(false), toast(e.message, { tone: 'bad' })),
+    )
+  }
+  const busy = a.state === 'installing' || (asked && !installed)
   return (
-    <button type="button" onClick={onClick} className="h-7 rounded-full bg-tint/[0.07] px-3.5 text-xs font-semibold text-accent transition-colors hover:bg-tint/[0.12] active:bg-tint/[0.16]">
+    <article
+      className={cn(
+        'card card-pad group flex items-start gap-3.5 transition-colors',
+        installed && web && 'cursor-pointer hover:border-dash hover:bg-hover/40',
+        // not installed yet: YesNAS's own apps stand out from the rest of the store
+        !installed && 'border-accent/40 bg-accent/[0.05]',
+      )}
+      onClick={installed && web ? open : undefined}
+    >
+      <AppIcon slug={ownIcons[a.id]} name={name} size={48} className="transition-transform duration-300 group-hover:scale-[1.04]" />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-[15px] leading-6 font-semibold">
+              <Highlight text={name} q={q} />
+            </h3>
+            <div className="truncate text-xs text-sub">YesNAS</div>
+          </div>
+          <div className="mt-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+            {busy ? (
+              <span className="flex h-7 items-center gap-1.5 px-1 font-mono text-[11px] text-accent">
+                <Ring pct={deploy?.pct ?? 0} />
+                {deploy ? `${deploy.pct}%` : t`Waiting`}
+              </span>
+            ) : installed ? (
+              web ? (
+                <Pill tone="open" onClick={open}>
+                  {t`Open`}
+                </Pill>
+              ) : (
+                <span className="flex h-7 items-center text-xs text-mute">{t`Installed`}</span>
+              )
+            ) : (
+              <Pill tone="solid" onClick={install}>
+                {t`Install`}
+              </Pill>
+            )}
+          </div>
+        </div>
+        <p className="mt-2 line-clamp-2 text-[13px] leading-5 text-sub">
+          <Highlight text={text(a.desc)} q={q} />
+        </p>
+      </div>
+    </article>
+  )
+}
+
+/** Install is soft blue, Open is plain gray, so the two read apart without shouting. The card under it doesn't open as well */
+function Pill({ children, onClick, tone = 'install' }: { children: ReactNode; onClick: () => void; tone?: 'install' | 'open' | 'solid' }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => (e.stopPropagation(), onClick())}
+      className={cn(
+        'h-7 rounded-full px-3.5 text-xs font-semibold transition-colors',
+        tone === 'install'
+          ? 'bg-accent/10 text-accent hover:bg-accent/15 active:bg-accent/20'
+          : tone === 'solid'
+            ? 'bg-accent text-white hover:bg-accent/90 active:bg-accent/80'
+            : 'bg-tint/[0.07] text-ink hover:bg-tint/[0.12] active:bg-tint/[0.16]',
+      )}
+    >
       {children}
     </button>
   )
@@ -251,15 +515,25 @@ function AppDialog({
   const files = useStore(sharing)
   const vols = files?.volumes ?? []
   const [step, setStep] = useState<'detail' | 'config'>('detail')
-  const [cfg, setCfg] = useState({ name: '', port: '', mounts: [] as { label: string; target: string; host: string; fixed: boolean }[], env: [] as { key: string; label: string; value: string }[] })
+  const [cfg, setCfg] = useState({
+    name: '',
+    port: '',
+    host: false,
+    mounts: [] as { label: string; target: string; host: string; fixed: boolean }[],
+    env: [] as { key: string; label: string; value: string }[],
+  })
   const [tried, setTried] = useState(false)
   const [preview, setPreview] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
+  // data left in this name's folder by an app deleted earlier with its data kept, and whether to delete it first
+  const [left, setLeft] = useState('')
+  const [wipe, setWipe] = useState(false)
 
   useEffect(() => {
     if (!app) return
-    setStep('detail')
+    // an app not yet installed opens straight to the install form, which also describes it; details are for installed apps
+    setStep(edit && !stateOf(app).installed && !stateOf(app).deploy ? 'config' : 'detail')
     setTried(false)
     setPreview(false)
     setBusy(false)
@@ -274,6 +548,7 @@ function AppDialog({
     setCfg({
       name,
       port: String(port),
+      host: !!app.host && !app.more,
       mounts: app.mounts.map((m) => ({ label: m.label, target: m.target, host: m.dir.startsWith('/') ? m.dir : `${m.lib ? pool : home}/${m.dir}`, fixed: m.dir.startsWith('/') })),
       env: initialEnv(app),
     })
@@ -283,16 +558,39 @@ function AppDialog({
   const dir = `${docker.root}/${cfg.name}`
   const yaml = useMemo(() => (a?.more ? composeFor(a, { ...cfg, dir }) : ''), [a, cfg, dir])
   useEffect(() => setProblem(''), [cfg])
+  useEffect(() => {
+    setLeft('')
+    setWipe(false)
+    if (step !== 'config' || !/^[a-z0-9][a-z0-9_-]{1,62}$/.test(cfg.name)) return
+    const name = cfg.name
+    const timer = setTimeout(
+      () =>
+        void request<{ dir: string }>(`/api/v1/docker/kept/${encodeURIComponent(name)}`).then(
+          (r) => setLeft(r.dir),
+          () => {},
+        ),
+      300,
+    )
+    return () => clearTimeout(timer)
+  }, [step, cfg.name])
+
   if (!a) return null
   const st = stateOf(a)
 
+  const own = a.containerPort ?? a.port // on the host network the app listens on its own port
   const errors = {
     name: !/^[a-z0-9][a-z0-9_-]{1,62}$/.test(cfg.name)
       ? t`Lowercase letters, numbers, - and _ only, 2–63 characters`
       : docker.projects.some((p) => p.name === cfg.name) || cts.some((c) => c.name === cfg.name)
         ? t`The name ${cfg.name} is already taken`
         : '',
-    port: !(+cfg.port >= 1 && +cfg.port <= 65535) ? t`Port must be 1–65535` : '',
+    port: cfg.host
+      ? cts.some((c) => c.ports.some((p) => p.host === own))
+        ? t`Port ${own} is already in use`
+        : ''
+      : !(+cfg.port >= 1 && +cfg.port <= 65535)
+        ? t`Port must be 1–65535`
+        : '',
     mounts: cfg.mounts.map((m) => (!m.host ? t`Choose a folder` : !m.host.startsWith('/') || m.host.includes(':') ? t`Use an absolute path without colons` : '')),
   }
 
@@ -300,6 +598,17 @@ function AppDialog({
     setTried(true)
     if (errors.name || errors.port || errors.mounts.some(Boolean)) return
     setBusy(true)
+    if (left && wipe) {
+      const failed = await request(`/api/v1/docker/kept/${encodeURIComponent(cfg.name)}`, 'DELETE').then(
+        () => '',
+        (e: Error) => e.message,
+      )
+      if (failed) {
+        setProblem(failed)
+        setBusy(false)
+        return
+      }
+    }
     const said = (e: Error) => e.message
     const bad = a.more ? await checkYaml(cfg.name, yaml).then((r) => r.error, said) : await installApp(appFor(a, cfg)).then(() => '', said)
     setProblem(bad)
@@ -307,9 +616,7 @@ function AppDialog({
     setBusy(false)
     if (!ok) return
     onStart(cfg.name, a.id)
-    onClose()
-    if (a.more) navigate(`#/apps?tab=containers&stack=${cfg.name}`)
-    else toast(t`Installing ${a.name}…`)
+    onClose() // stays in the store: progress is in Background tasks
   }
 
   const setMount = (i: number, host: string) => setCfg((c) => ({ ...c, mounts: c.mounts.map((m, j) => (j === i ? { ...m, host } : m)) }))
@@ -318,7 +625,7 @@ function AppDialog({
     <Dialog
       open={!!app}
       onClose={onClose}
-      size="lg"
+      size="md"
       title={
         <span className="flex items-center gap-4">
           <AppIcon slug={a.icon} name={a.name} size={52} />
@@ -333,29 +640,35 @@ function AppDialog({
       footer={
         step === 'detail' ? (
           <>
-            <Button onClick={onClose}>{t`Close`}</Button>
             {st.installed ? (
               <>
+                <Button
+                  variant="ghost"
+                  icon={ICON.trash}
+                  className="mr-auto text-bad hover:text-bad"
+                  disabled={st.installed.project === SELF}
+                  onClick={async () => (await uninstall(st.installed!)) && onClose()}
+                >
+                  {t`Uninstall`}
+                </Button>
                 <Button icon={ICON.box} onClick={() => (onClose(), navigate(`#/apps?tab=containers&id=${st.installed!.id}`))}>
                   {t`View container`}
                 </Button>
-                <Button variant="primary" icon={ICON.external} disabled={st.installed.state !== 'running'} onClick={() => open(a, st.installed!)}>
-                  {t`Open`}
-                </Button>
+                <OpenButton a={a} c={st.installed} />
               </>
             ) : (
-              edit && (
-                <Button variant="primary" loading={!!st.deploy} onClick={() => setStep('config')}>
-                  {st.deploy ? t`Installing…` : t`Install`}
-                </Button>
-              )
+              <>
+                <Button onClick={onClose}>{t`Close`}</Button>
+                {edit && (
+                  <Button variant="primary" loading={!!st.deploy} onClick={() => setStep('config')}>
+                    {st.deploy ? t`Installing…` : t`Install`}
+                  </Button>
+                )}
+              </>
             )}
           </>
         ) : (
           <>
-            <Button variant="ghost" className="mr-auto" onClick={() => setStep('detail')}>
-              {t`Back`}
-            </Button>
             <Button onClick={onClose}>{t`Cancel`}</Button>
             <Button variant="primary" type="submit" form="install-form" loading={busy}>
               {t`Install`}
@@ -409,6 +722,7 @@ function AppDialog({
           }}
           className="space-y-5"
         >
+          <p className="border-b border-edge pb-5 text-sm leading-7 text-ink-2">{a.about}</p>
           {problem && (
             <Callout tone="bad" title={t`Can't install`}>
               {problem}
@@ -437,11 +751,21 @@ function AppDialog({
                 />
               )}
             </Field>
-            <Field label={t`Port`} hint={a.portEnv ? undefined : t`Container port ${a.containerPort ?? a.port}`} error={tried && errors.port}>
+            <Field
+              label={
+                // like the folders below: the NAS's port on the left, the one inside the container on the right
+                <span className="flex items-center justify-between gap-2">
+                  {t`Port`}
+                  <span className="font-mono text-[11px] font-normal text-mute">→ {cfg.host ? own : a.portEnv ? cfg.port || own : own}</span>
+                </span>
+              }
+              error={tried && errors.port}
+            >
               {(id) => (
                 <Input
                   id={id}
-                  value={cfg.port}
+                  value={cfg.host ? String(own) : cfg.port}
+                  disabled={cfg.host}
                   inputMode="numeric"
                   onChange={(e) => setCfg((c) => ({ ...c, port: e.target.value.replace(/\D/g, '') }))}
                   className="font-mono"
@@ -451,8 +775,25 @@ function AppDialog({
             </Field>
           </div>
 
+          {left && (
+            <Checkbox checked={wipe} onChange={setWipe}>
+              <span className="text-[13px]">{t`Overwrite the data from an earlier install`}</span>
+              <span className="block text-xs text-sub">
+                {t`Found in`} <Place path={left} />
+                {t`. Unticked, the app keeps using it, with the passwords it had.`}
+              </span>
+            </Checkbox>
+          )}
+
+          {a.host && !a.more && (
+            <Checkbox checked={cfg.host} onChange={(host) => setCfg((c) => ({ ...c, host }))}>
+              <span className="text-[13px]">{t`Use the host network`}</span>
+              <span className="block text-xs text-sub">{a.host}</span>
+            </Checkbox>
+          )}
+
           {cfg.mounts.length > 0 && (
-            <div className="space-y-4">
+            <div className="space-y-4 border-t border-edge pt-5">
               <div className="text-[13px] font-medium">{t`Storage folders`}</div>
               {cfg.mounts.map((m, i) => (
                 <Field
@@ -478,7 +819,7 @@ function AppDialog({
           )}
 
           {cfg.env.length > 0 && (
-            <div className="space-y-3">
+            <div className="space-y-3 border-t border-edge pt-5">
               <div className="text-[13px] font-medium">{t`Environment variables`}</div>
               {cfg.env.map((e, i) => (
                 <div key={e.key} className="grid grid-cols-[1fr_1fr] items-center gap-3">
@@ -508,6 +849,7 @@ function AppDialog({
               {preview && <YamlView code={yaml} className="max-h-56 rounded-none border-0 border-t" />}
             </div>
           )}
+          {a.note && <p className="text-[13px] leading-6 text-sub">{a.note}</p>}
         </form>
       )}
     </Dialog>

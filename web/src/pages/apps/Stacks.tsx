@@ -10,7 +10,8 @@ import { ICON } from '../../components/icons'
 import { Dialog, Menu, Sheet } from '../../components/overlay'
 import { Badge, Bar, Blank, Button, KeyValues, List } from '../../components/ui'
 import { YamlEditor } from '../../components/Yaml'
-import { iconOf, projectIcon } from '../../lib/catalog'
+import { iconOf, ownIcon, projectIcon } from '../../lib/catalog'
+import { useOwnIcons } from '../../api/setup'
 import { cn } from '../../lib/cn'
 import { formatCompose } from '../../lib/compose'
 import { confirm } from '../../lib/confirm'
@@ -56,7 +57,7 @@ export function DeployLog({ d, what = 'deploy' }: { d: Deploy; what?: 'deploy' |
 
 const endOf = (d: Deploy) => d.lines.at(-1)?.t ?? 0
 
-/** Output to show in the drawer: always shown while running; once finished, viewed and closed it is no longer shown; unseen ones are kept for 5 minutes */
+/** Output to show in the drawer: always shown while running; a finished one only when it failed (progress and success are in Background tasks), kept for 5 minutes until viewed and closed */
 export function useLog(key: string, open: boolean) {
   const d = useStore(deploys)[key]
   useEffect(() => {
@@ -67,6 +68,7 @@ export function useLog(key: string, open: boolean) {
     }
   }, [key, open])
   if (!d?.done) return d
+  if (!d.error) return undefined
   return Date.now() - endOf(d) < 5 * 60_000 && sessionStorage.getItem(`log:${key}`) !== String(endOf(d)) ? d : undefined
 }
 
@@ -80,6 +82,7 @@ async function takeOver(p: Project) {
 }
 
 export function ProjectSheet({ p, cts, onClose, onEdit }: { p: Project | null; cts: Container[]; onClose: () => void; onEdit: (name: string) => void }) {
+  useOwnIcons()
   const edit = useEdit()
   const shown = useLast(p)
   const doing = useStore(pending)
@@ -112,7 +115,7 @@ export function ProjectSheet({ p, cts, onClose, onEdit }: { p: Project | null; c
           <Place path={shown.file || shown.dir} />
         </span>
       }
-      actions={<Menu label={t`More actions`} items={projectMenu(shown, onEdit, true)} />}
+      actions={<Menu label={t`More actions`} items={projectMenu(shown, onEdit)} />}
     >
       <div className="space-y-6 px-6 py-5">
         <div className="flex flex-wrap gap-2">
@@ -128,16 +131,6 @@ export function ProjectSheet({ p, cts, onClose, onEdit }: { p: Project | null; c
             <Button size="sm" icon={ICON.play} variant="primary" loading={busy} onClick={() => run(target, 'start')}>
               {t`Start`}
             </Button>
-          )}
-          {edit && (
-            <>
-              <Button size="sm" icon={ICON.refresh} disabled={busy || !up} onClick={() => run(target, 'restart')}>
-                {t`Restart`}
-              </Button>
-              <Button size="sm" icon={ICON.edit} disabled={busy || !!shown.reason} onClick={() => onEdit(shown.name)}>
-                {t`Edit`}
-              </Button>
-            </>
           )}
           {port && (
             <Button size="sm" icon={ICON.external} onClick={() => openWeb(port)}>
@@ -160,7 +153,7 @@ export function ProjectSheet({ p, cts, onClose, onEdit }: { p: Project | null; c
                     onClick={() => navigate(`#/apps?tab=containers&id=${c.id}`)}
                     className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-hover"
                   >
-                    <AppIcon slug={iconOf(c.image)} name={c.name} size={28} />
+                    <AppIcon slug={ownIcon(c.project) ?? iconOf(c.image)} name={c.name} size={28} />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[13px] font-medium">{c.name}</div>
                       <div className="truncate font-mono text-[11px] text-mute">{c.image}</div>

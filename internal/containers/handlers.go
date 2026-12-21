@@ -27,7 +27,9 @@ var actions = []string{"start", "stop", "restart"}
 func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/containers", func(w http.ResponseWriter, _ *http.Request) { httpx.JSON(w, *s.current.Load()) })
 	mux.HandleFunc("GET /api/v1/docker", s.engine)
+	mux.HandleFunc("GET /api/v1/containers/ready", s.ready)
 	s.manageRoutes(mux)
+	s.keptRoutes(mux)
 	s.prefsRoutes(mux)
 	s.autoRoutes(mux)
 	mux.HandleFunc("GET /api/v1/containers/{id}/logs", s.logs)

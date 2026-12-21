@@ -1,4 +1,5 @@
 import { usePhone } from '../../lib/device'
+import { Highlight } from '../../components/Highlight'
 import { useEdit } from '../../api/access'
 import { useEffect, useState } from 'react'
 import { change, pullImage, searchHub, type Found } from '../../api/docker'
@@ -84,7 +85,7 @@ export function Images({ images, cts, onCreate, onPull }: { images: Image[]; cts
       key: 'repo',
       header: t`Images`,
       width: 'minmax(0,2fr)',
-      cell: (r) => <NameCell icon={ICON.layers} name={r.repo} sub={r.tag ? `${phone ? `${r.tag} · ` : ''}${registry(r.repo)}` : t`No tag. Usually an old version left after an update`} />,
+      cell: (r) => <NameCell q={q} icon={ICON.layers} name={r.repo} sub={r.tag ? `${phone ? `${r.tag} · ` : ''}${registry(r.repo)}` : t`No tag. Usually an old version left after an update`} />,
     },
     { key: 'tag', header: t`Tag`, width: 'minmax(0,1fr)', show: 'sm', cell: (r) => <span className="truncate font-mono text-xs text-sub">{r.tag || '—'}</span> },
     { key: 'use', header: t`Status`, width: '80px', show: 'sm', cell: (r) => (used.has(r.i.id) ? <Badge tone="ok">{t`In use`}</Badge> : <Badge>{t`Unused`}</Badge>) },
@@ -223,13 +224,13 @@ export function PullDialog({ at, images, onClose }: { at: string | null; images:
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2">
                       <span className="truncate font-mono text-[13px]">
-                        {f.name}
+                        <Highlight text={f.name} q={name} />
                         {tag && <span className="text-sub">{tag}</span>}
                       </span>
                       {f.official && <Badge tone="info">{t`Official`}</Badge>}
                       {local.has(f.name) && <Badge>{t`Downloaded`}</Badge>}
                     </span>
-                    <span className="mt-0.5 block truncate text-xs text-sub">{f.desc || t`No description`}</span>
+                    <span className="mt-0.5 block truncate text-xs text-sub">{f.desc ? <Highlight text={f.desc} q={name} /> : t`No description`}</span>
                   </span>
                   <span className="shrink-0 text-xs text-sub tabular-nums">★ {f.stars >= 1000 ? `${+(f.stars / 1000).toFixed(1)}k` : f.stars}</span>
                 </button>

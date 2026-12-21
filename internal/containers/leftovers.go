@@ -50,7 +50,8 @@ func (s *Service) leftovers(ctx context.Context, name string, project bool, gone
 		for _, m := range c.Mounts {
 			volumes[m.Source] = true
 			for _, dir := range dirs {
-				if m.Type == "bind" && (within(dir, m.Source) || within(m.Source, dir) && m.Source != "/") {
+				// only a mount of the folder itself or something in it: one of a whole drive or pool above it (a download or file manager app) doesnt use the apps data
+				if m.Type == "bind" && within(dir, m.Source) {
 					inside[dir] = true
 				}
 			}
@@ -207,15 +208,33 @@ func (s *Service) asRoot(ctx context.Context, dir string, cmd ...string) error {
 	return nil
 }
 
-// helper borrows the database's image to start a temporary container, runs a command as root, and returns the output.
+// helperBox is the small image the temporary root container uses when the system database doesn't run in a container.
+const helperBox = "busybox:stable"
+
+// helperImage is an image with the usual file tools: the database's when it runs in a container, else busybox, downloaded the first time.
+func (s *Service) helperImage(ctx context.Context) (string, error) {
+	if i := slices.IndexFunc(*s.current.Load(), func(c Container) bool { return c.Project == self }); i >= 0 {
+		return (*s.current.Load())[i].ImageID, nil
+	}
+	var img struct{ ID string }
+	if s.docker.get(ctx, "/images/"+url.PathEscape(helperBox)+"/json", nil, &img) == nil && img.ID != "" {
+		return img.ID, nil
+	}
+	if err := s.docker.Pull(ctx, helperBox, func(float64) {}, nil); err != nil {
+		return "", fmt.Errorf("Couldn't download %s: %w", helperBox, err)
+	}
+	return helperBox, nil
+}
+
+// helper starts a temporary container (see helperImage), runs a command as root, and returns the output.
 func (s *Service) helper(ctx context.Context, host object, cmd ...string) (string, error) {
-	i := slices.IndexFunc(*s.current.Load(), func(c Container) bool { return c.Project == self })
-	if i < 0 {
-		return "", errors.New("Couldn't find the system database image")
+	image, err := s.helperImage(ctx)
+	if err != nil {
+		return "", err
 	}
 	host["NetworkMode"] = "none"
 	res, err := s.docker.send(ctx, http.MethodPost, "/containers/create", nil, nil, object{
-		"Image": (*s.current.Load())[i].ImageID, "User": "0", "Tty": true, "Entrypoint": cmd[:1], "Cmd": cmd[1:],
+		"Image": image, "User": "0", "Tty": true, "Entrypoint": cmd[:1], "Cmd": cmd[1:],
 		"Labels": object{helperLabel: "1"}, "HostConfig": host,
 	})
 	if err != nil {

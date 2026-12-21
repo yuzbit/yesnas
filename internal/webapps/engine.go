@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,8 +23,11 @@ type Engine struct {
 	Off, NoFaces            bool
 }
 
+// multilingual is the set only newer versions of the app have; an older one keeps to the balanced set.
+const multilingual = "multilingual"
+
 // tiers are the app's names for its sets of models, by the search model YesNAS uses
-var tiers = map[string]string{"chinese-clip-vit-b-16": "lite", "chinese-clip-vit-l-14": "balanced", "chinese-clip-vit-h-14": "quality"}
+var tiers = map[string]string{"clipstral-1b": multilingual, "chinese-clip-vit-b-16": "lite", "chinese-clip-vit-l-14": "balanced", "chinese-clip-vit-h-14": "quality"}
 
 // schedule is what the app calls the time YesNAS recognizes pictures at.
 type schedule struct {
@@ -76,6 +80,7 @@ func (s *Service) link(ctx context.Context, app App, user string) error {
 		Config    *json.RawMessage `json:"config"` // missing when the token is wrong
 		Tier      string           `json:"tier"`
 		Auto      bool             `json:"tier_auto"`
+		Tiers     []string         `json:"tiers"` // missing in an older app
 	}
 	if err := send(http.MethodGet, "ai/status", nil, &now); err != nil {
 		return err
@@ -93,7 +98,11 @@ func (s *Service) link(ctx context.Context, app App, user string) error {
 	}
 	// Before the service: left to itself, the app picks the largest model as soon as it sees a graphics card, even with little memory.
 	// With the model YesNAS uses, only one is kept in memory.
-	if tier := tiers[e.Model]; tier != "" && (now.Auto || now.Tier != tier) {
+	tier := tiers[e.Model]
+	if tier == multilingual && !slices.Contains(now.Tiers, tier) {
+		tier = "balanced"
+	}
+	if tier != "" && (now.Auto || now.Tier != tier) {
 		if err := send(http.MethodPut, "ai/tier", map[string]string{"tier": tier}, nil); err != nil {
 			return err
 		}
@@ -178,6 +187,7 @@ func (s *Service) Faces(ctx context.Context) (done, left int, pace float64, ok b
 
 // Run keeps the apps connected to the recognition service (its address and token change when it is installed again) and on its settings.
 func (s *Service) Run(ctx context.Context) error {
+	go s.trackDownloads(ctx)
 	for wait := 10 * time.Second; ; wait = time.Minute {
 		select {
 		case <-ctx.Done():

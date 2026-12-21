@@ -156,10 +156,20 @@ func (s *Service) launch(ctx context.Context, p Project, old []byte, services []
 	up := func(args ...string) error {
 		return s.follow(compose(ctx, p, p.File, append([]string{"up", "--detach", "--remove-orphans"}, args...)...), p.Name, 2*len(services)+1)
 	}
+	args := []string{}
 	if pull {
-		err = up("--pull=always")
-	} else {
-		err = up()
+		args = append(args, "--pull=always")
+	}
+	// a brief registry failure while downloading images is tried again; what is already downloaded is kept
+	for try := 0; ; try++ {
+		if err = up(args...); err == nil || try == len(pullWaits) || !brief(err) || ctx.Err() != nil {
+			break
+		}
+		s.line(p.Name, retryLine(try), "dim", 0)
+		select {
+		case <-ctx.Done():
+		case <-time.After(pullWaits[try]):
+		}
 	}
 	var bad []Container
 	if err == nil {

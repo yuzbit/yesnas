@@ -26,5 +26,8 @@ func init() {
 		"Import the folder again to retry the rest":                        "再次导入这个文件夹即可重试其余文件",
 		"YesNAS was restarted midway. Import the folder again to continue": "YesNAS 中途重启了，再次导入这个文件夹即可继续",
 		"The app refused the import. Open the app once with this account and check its import token": "应用拒绝了导入，请先用这个账户打开一次应用，并检查导入令牌",
+		"Already installed":                 "已经安装了",
+		"No such app":                       "没有这个应用",
+		"Couldn't reach the release center": "连不上发布中心",
 	})
 }

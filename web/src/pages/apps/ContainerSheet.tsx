@@ -1,3 +1,4 @@
+import { cn } from '../../lib/cn'
 import { Place } from '../../api/place'
 import { useEdit } from '../../api/access'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -50,7 +51,7 @@ export function ContainerSheet({ c, onClose, onShell, onEdit }: { c: Container |
     <Sheet
       open={!!c}
       onClose={onClose}
-      width={560}
+      width={480}
       title={
         <span className="flex items-center gap-3">
           <AppIcon key={shown.id} slug={iconOf(shown.image)} name={shown.name} size={32} />
@@ -72,7 +73,7 @@ export function ContainerSheet({ c, onClose, onShell, onEdit }: { c: Container |
       }
     >
       <div className="flex h-full min-h-0 flex-col">
-        <div className="flex shrink-0 flex-wrap items-center gap-2 px-6 pt-5">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 px-6 pt-5 pb-3">
           {!edit ? null : isUp(shown) ? (
             <Button size="sm" icon={ICON.stop} disabled={!!action} onClick={() => run(target, 'stop')}>
               {t`Stop`}
@@ -81,16 +82,6 @@ export function ContainerSheet({ c, onClose, onShell, onEdit }: { c: Container |
             <Button size="sm" icon={ICON.play} variant="primary" disabled={!!action} onClick={() => run(target, 'start')}>
               {t`Start`}
             </Button>
-          )}
-          {edit && (
-            <>
-              <Button size="sm" icon={ICON.edit} disabled={!!action || shown.project === SELF} onClick={() => onEdit(shown)}>
-                {t`Edit`}
-              </Button>
-              <Button size="sm" icon={ICON.terminal} disabled={shown.state !== 'running'} onClick={() => onShell(shown)}>
-                {t`Terminal`}
-              </Button>
-            </>
           )}
           {port && (
             <Button size="sm" icon={ICON.external} onClick={() => openWeb(port)}>
@@ -130,8 +121,13 @@ function Logs({ c }: { c: Container }) {
 }
 
 function Overview({ c, log, trouble, onLogs }: { c: Container; log: ReactNode; trouble: boolean; onLogs: () => void }) {
+  // once the page scrolls, a line under the buttons marks where the content slides under, instead of cards cut off mid-way
+  const [down, setDown] = useState(false)
   return (
-    <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
+    <div
+      onScroll={(e) => setDown(e.currentTarget.scrollTop > 0)}
+      className={cn('min-h-0 flex-1 space-y-6 overflow-y-auto border-t px-6 pt-2 pb-5 transition-colors', down ? 'border-edge' : 'border-transparent')}
+    >
       {log}
       {trouble && <ContainerTrouble c={c} onLogs={onLogs} />}
       <UsageCards c={c} />

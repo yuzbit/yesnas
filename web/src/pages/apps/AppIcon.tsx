@@ -3,7 +3,8 @@ import { cn } from '../../lib/cn'
 
 /** App icon; slug is a built-in icon name or a URL; shows the first letter when there is no icon */
 export function AppIcon({ slug, name, size = 40, className }: { slug?: string; name: string; size?: number; className?: string }) {
-  const [failed, setFailed] = useState(false)
+  // the icon that failed: a new one, e.g. found later, is tried again
+  const [failed, setFailed] = useState<string>()
   return (
     <span
       style={{ width: size, height: size }}
@@ -13,13 +14,13 @@ export function AppIcon({ slug, name, size = 40, className }: { slug?: string; n
         className,
       )}
     >
-      {slug && !failed ? (
+      {slug && failed !== slug ? (
         <img
-          src={slug.startsWith('/') ? slug : `/icons/${slug}${slug.includes('.') ? '' : '.svg'}`}
+          src={slug.startsWith('/') || slug.startsWith('data:') ? slug : `/icons/${slug}${slug.includes('.') ? '' : '.svg'}`}
           alt=""
           loading="lazy"
           draggable={false}
-          onError={() => setFailed(true)}
+          onError={() => setFailed(slug)}
           style={{ width: size * 0.62, height: size * 0.62 }}
           className="object-contain"
         />

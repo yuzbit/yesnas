@@ -20,19 +20,31 @@ func (s *Service) place() string {
 // Place is the Docker folder: where apps keep their data, with the images in a hidden folder inside.
 func (s *Service) Place() string { return s.place() }
 
-// base is the default location when no other directory is chosen.
-func (s *Service) base() string { return cmp.Or(s.kept(), filepath.Clean(s.root)) }
+// base is the default location when no other directory is chosen: a storage pool when there is one, else the system drive.
+func (s *Service) base() string { return cmp.Or(s.kept(), s.pooled(), filepath.Clean(s.root)) }
+
+// pooled is the docker folder in the first storage pool; empty when there is no pool.
+func (s *Service) pooled() string {
+	if s.Pool == nil {
+		return ""
+	}
+	return dockerIn(s.Pool())
+}
 
 // kept is the default location on a USB stick system: the docker folder in the storage pool that holds the system; empty on other systems.
 func (s *Service) kept() string {
 	if s.Kept == nil {
 		return ""
 	}
-	dir := s.Kept()
-	if dir == "" {
+	return dockerIn(s.Kept())
+}
+
+// dockerIn is the docker folder in a storage pool, made if missing; empty for no pool.
+func dockerIn(pool string) string {
+	if pool == "" {
 		return ""
 	}
-	dir = filepath.Join(dir, "docker")
+	dir := filepath.Join(pool, "docker")
 	_ = os.Mkdir(dir, 0o755)
 	return dir
 }
@@ -41,7 +53,7 @@ func (s *Service) kept() string {
 func (s *Service) places() []string {
 	p := s.prefs.Load()
 	out := []string{filepath.Clean(s.root)}
-	for _, d := range append([]string{s.kept(), p.Dir}, p.Past...) {
+	for _, d := range append([]string{s.kept(), s.pooled(), p.Dir}, p.Past...) {
 		if d != "" && !slices.Contains(out, d) {
 			out = append(out, d)
 		}

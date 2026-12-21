@@ -77,17 +77,23 @@ func (s *Service) manageRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		left, err := s.after(ctx, c)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.docker.remove(ctx, c.ID); err != nil {
-			return nil, err
-		}
-		s.rec.Record(events.Warn, source, "Deleted container "+c.Name)
-		_ = s.setAuto(ctx, autoContainer(c.Name), false)
-		q := r.URL.Query()
-		return nil, s.clear(ctx, left, q.Has("data"), q.Has("network"), q.Has("image"))
+		// shown in Background tasks: deleting data or images can take a while
+		end := s.tasks.Begin(source, "Delete container "+c.Name, "")
+		err = func() error {
+			left, err := s.after(ctx, c)
+			if err != nil {
+				return err
+			}
+			if err := s.docker.remove(ctx, c.ID); err != nil {
+				return err
+			}
+			s.rec.Record(events.Warn, source, "Deleted container "+c.Name)
+			_ = s.setAuto(ctx, autoContainer(c.Name), false)
+			q := r.URL.Query()
+			return s.clear(ctx, left, q.Has("data"), q.Has("network"), q.Has("image"))
+		}()
+		end(err)
+		return nil, err
 	})
 	s.handle(mux, "GET /api/v1/containers/{id}/leftovers", func(ctx context.Context, r *http.Request) (any, error) {
 		c, err := s.own(r.PathValue("id"))
@@ -329,18 +335,23 @@ func (s *Service) manageRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		members, err := s.members(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.down(ctx, name); err != nil {
-			return nil, err
-		}
-		_ = s.setAuto(ctx, autoProject(name), false)
-		for _, c := range members {
-			_ = s.setAuto(ctx, autoContainer(c.Name), false)
-		}
-		return nil, s.clear(ctx, left, r.URL.Query().Has("data"), false, r.URL.Query().Has("image"))
+		end := s.tasks.Begin(source, "Delete project "+name, "")
+		err = func() error {
+			members, err := s.members(ctx, name)
+			if err != nil {
+				return err
+			}
+			if err := s.down(ctx, name); err != nil {
+				return err
+			}
+			_ = s.setAuto(ctx, autoProject(name), false)
+			for _, c := range members {
+				_ = s.setAuto(ctx, autoContainer(c.Name), false)
+			}
+			return s.clear(ctx, left, r.URL.Query().Has("data"), false, r.URL.Query().Has("image"))
+		}()
+		end(err)
+		return nil, err
 	})
 	s.handle(mux, "POST /api/v1/projects/{name}/adopt", func(ctx context.Context, r *http.Request) (any, error) {
 		if err := s.adopt(ctx, r.PathValue("name")); err != nil {
@@ -573,6 +584,12 @@ func (s *Service) sweepOldImages() {
 	}
 	go func() {
 		defer s.sweeping.Unlock()
+		// pruning while an image downloads also removes the half-unpacked image, and that install fails
+		// ("failed to commit snapshot … lease does not exist"); the next install that finishes sweeps instead
+		if s.installing() || !pulling.TryLock() {
+			return
+		}
+		defer pulling.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		freed, err := s.docker.pruneUntagged(ctx)

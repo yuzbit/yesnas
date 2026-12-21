@@ -87,7 +87,7 @@ export function Volumes({ volumes, cts, creating, onCreated }: { volumes: Docker
       key: 'path',
       header: t`Host folder`,
       width: 'minmax(0,1.1fr)',
-      cell: (b) => <NameCell icon={ICON.folder} tone="bg-accent/10 text-accent" name={place(b.path)} sub={volumeOf(b.path, places)?.name ?? t`System folder`} />,
+      cell: (b) => <NameCell q={q} icon={ICON.folder} tone="bg-accent/10 text-accent" name={place(b.path)} sub={volumeOf(b.path, places)?.name ?? t`System folder`} />,
     },
     { key: 'users', header: t`Mounted by`, width: 'minmax(0,1.6fr)', show: 'sm', cell: (b) => <ContainerChips items={b.users} /> },
     {
@@ -104,7 +104,7 @@ export function Volumes({ volumes, cts, creating, onCreated }: { volumes: Docker
       key: 'name',
       header: t`Name`,
       width: 'minmax(0,1.1fr)',
-      cell: (v) => <NameCell icon={ICON.disk} name={short(v.name)} tag={anonymous(v.name) && t`Anonymous`} project={v.project} sub={v.path} />,
+      cell: (v) => <NameCell q={q} icon={ICON.disk} name={short(v.name)} tag={anonymous(v.name) && t`Anonymous`} project={v.project} sub={v.path} />,
     },
     { key: 'users', header: t`Used by`, width: 'minmax(0,1fr)', show: 'md', cell: (v) => <ContainerChips items={usersOf(v).map(({ c }) => ({ c }))} /> },
     {

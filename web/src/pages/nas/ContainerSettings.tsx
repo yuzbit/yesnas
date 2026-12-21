@@ -7,10 +7,10 @@ import { usePoll } from '../../lib/hooks'
 import { request } from '../../lib/http'
 import { Select } from '../../components/form'
 import { ICON } from '../../components/icons'
-import { Menu } from '../../components/overlay'
+import { Dialog, Menu } from '../../components/overlay'
 import { PathPicker } from '../../components/PathPicker'
-import { SettingRow, SettingsPanel } from '../../components/Settings'
-import { Bar, Button, Callout, EmptyState, Spinner, Toggle } from '../../components/ui'
+import { DialogRow, NavRow, SettingRow, SettingsPanel } from '../../components/Settings'
+import { Bar, Button, Callout, DialogActions, EmptyState, Spinner, Toggle } from '../../components/ui'
 import { isCidr, overlaps } from '../../lib/cidr'
 import { cn } from '../../lib/cn'
 import { confirm, prompt } from '../../lib/confirm'
@@ -40,6 +40,7 @@ export function ContainerSettings() {
   const [s, setS] = useState<View | null | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [picking, setPicking] = useState(false)
+  const [folder, setFolder] = useState(false)
   const vols = useStore(sharing)?.volumes ?? []
   const docker = useStore(engine)
   const cts = useStore(containers) ?? []
@@ -119,42 +120,50 @@ export function ContainerSettings() {
           onPick={(dir) => void move(dir)}
         />
         <SettingsPanel title="Docker">
-          <SettingRow title={t`Version`}>
-            <span className="text-sm text-sub tabular-nums">{docker ? `${docker.version}${docker.compose ? ` · Compose ${docker.compose}` : ''}` : '—'}</span>
-          </SettingRow>
-          <SettingRow title={t`Containers`}>
-            <span className="text-sm text-sub tabular-nums">{t`${cts.filter((c) => c.state === 'running').length} of ${cts.length} running`}</span>
-          </SettingRow>
-          <SettingRow title={t`Storage driver`}>
-            <span className="font-mono text-[13px] text-sub">{`${s.driver} · cgroup v${s.cgroup}`}</span>
-          </SettingRow>
-          <SettingRow
+          <NavRow title={t`Version`} value={docker ? `${docker.version}${docker.compose ? ` · Compose ${docker.compose}` : ''}` : '—'} />
+          <NavRow title={t`Containers`} value={t`${cts.filter((c) => c.state === 'running').length} of ${cts.length} running`} />
+          <NavRow title={t`Storage driver`} value={<span className="font-mono">{`${s.driver} · cgroup v${s.cgroup}`}</span>} />
+          <NavRow
             title={t`Docker folder`}
             desc={
-              <>
-                <span className="font-mono" title={s.apps}>
-                  <Place path={s.apps} />
+              s.shift && (
+                <span className="mt-1.5 block max-w-md">
+                  {[s.shift.step, `${Math.floor(s.shift.pct)}%`].filter(Boolean).join(' · ')}
+                  <Bar pct={s.shift.pct} tone="bg-accent" className="mt-1.5" />
                 </span>
-                {s.shift && (
-                  <span className="mt-1.5 block max-w-md">
-                    {[s.shift.step, `${Math.floor(s.shift.pct)}%`].filter(Boolean).join(' · ')}
-                    <Bar pct={s.shift.pct} tone="bg-accent" className="mt-1.5" />
-                  </span>
-                )}
-              </>
+              )
             }
-          >
-            {s.dir && !s.shift && (
-              <Button size="sm" variant="ghost" onClick={() => void move('')}>
-                {t`Reset to default`}
-              </Button>
-            )}
-            {!s.shift && (
-              <Button size="sm" disabled={!!s.setup} loading={busy} onClick={() => setPicking(true)}>
-                {busy ? t`Changing` : t`Change`}
-              </Button>
-            )}
-          </SettingRow>
+            value={
+              <span className="font-mono" title={s.apps}>
+                <Place path={s.apps} />
+              </span>
+            }
+            onClick={s.shift || s.setup ? undefined : () => setFolder(true)}
+          />
+          <Dialog open={folder} onClose={() => setFolder(false)} size="sm" title={t`Docker folder`} footer={<Button onClick={() => setFolder(false)}>{t`Close`}</Button>}>
+            <div>
+              <DialogRow
+                label={t`Location`}
+                desc={
+                  <span className="font-mono">
+                    <Place path={s.apps} />
+                  </span>
+                }
+              >
+                <Button size="sm" onClick={() => (setFolder(false), setPicking(true))}>
+                  {t`Change`}
+                </Button>
+              </DialogRow>
+              {s.dir && (
+                <DialogRow label={t`Reset to default`}>
+                  <Button size="sm" variant="ghost" onClick={() => (setFolder(false), void move(''))}>
+                    {t`Reset`}
+                  </Button>
+                </DialogRow>
+              )}
+            </div>
+            <p className="mt-3 text-xs leading-5 text-sub">{t`App data and images go in a docker folder inside the folder you choose.`}</p>
+          </Dialog>
         </SettingsPanel>
         <SettingsPanel title={t`Storage space`}>
           <Storage {...props} />
@@ -324,6 +333,7 @@ function Storage({ s, save }: Props) {
   const docker = useStore(engine)
   const cts = useStore(containers) ?? []
   const [cleaning, setCleaning] = useState(false)
+  const [auto, setAuto] = useState(false)
   const idle = (docker?.images ?? []).filter((i) => !cts.some((c) => c.imageId === i.id)).reduce((a, i) => a + i.size, 0)
   const usage = [
     { label: t`Images`, n: used?.images ?? 0, cls: 'bg-accent' },
@@ -353,26 +363,60 @@ function Storage({ s, save }: Props) {
         </div>
       </div>
       <div className="border-t border-edge">
-        <SettingRow title={t`Clean up images automatically`} desc={t`Named volumes may hold important data and are never cleaned up`}>
-          <Toggle on={s.prune} label={t`Clean up images automatically`} onChange={(prune) => void save({ prune })} />
-        </SettingRow>
-        <SettingRow title={t`Cleanup frequency`} desc={t`Runs at 3:30 AM`}>
+        <NavRow
+          title={t`Clean up images automatically`}
+          desc={t`Named volumes may hold important data and are never cleaned up`}
+          dot={s.prune ? 'ok' : 'mute'}
+          value={s.prune ? EVERY[s.pruneEvery] : t`Not enabled`}
+          onClick={() => setAuto(true)}
+        />
+      </div>
+      <PruneDialog s={s} save={save} open={auto} onClose={() => setAuto(false)} />
+    </>
+  )
+}
+
+const EVERY: Record<Prefs['pruneEvery'], string> = { daily: t`Daily`, weekly: t`Weekly (Sun)`, monthly: t`Monthly (1st)` }
+
+/** Automatic image cleanup: on or off and how often, saved together */
+function PruneDialog({ s, save, open, onClose }: Pick<Props, 's' | 'save'> & { open: boolean; onClose: () => void }) {
+  const [on, setOn] = useState(false)
+  const [every, setEvery] = useState<Prefs['pruneEvery']>('weekly')
+  const [last, setLast] = useState(false)
+  if (open !== last) {
+    setLast(open)
+    if (open) (setOn(s.prune), setEvery(s.pruneEvery))
+  }
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      size="sm"
+      title={t`Clean up images automatically`}
+      footer={
+        <DialogActions onCancel={onClose} disabled={on === s.prune && every === s.pruneEvery} onClick={async () => (await save({ prune: on, pruneEvery: every })) && onClose()}>
+          {t`Save`}
+        </DialogActions>
+      }
+    >
+      <div>
+        <DialogRow label={t`Clean up images automatically`}>
+          <Toggle on={on} label={t`Clean up images automatically`} onChange={setOn} />
+        </DialogRow>
+        <DialogRow label={t`Cleanup frequency`} desc={t`Runs at 3:30 AM`} off={!on}>
           <Select<Prefs['pruneEvery']>
             size="sm"
             label={t`Cleanup frequency`}
-            value={s.pruneEvery}
-            disabled={!s.prune}
-            onChange={(pruneEvery) => void save({ pruneEvery })}
+            value={every}
+            disabled={!on}
+            onChange={setEvery}
             className="w-32"
-            options={[
-              { id: 'daily', name: t`Daily` },
-              { id: 'weekly', name: t`Weekly (Sun)` },
-              { id: 'monthly', name: t`Monthly (1st)` },
-            ]}
+            options={(Object.keys(EVERY) as Prefs['pruneEvery'][]).map((id) => ({ id, name: EVERY[id] }))}
           />
-        </SettingRow>
+        </DialogRow>
       </div>
-    </>
+      <p className="mt-3 text-xs leading-5 text-sub">{t`Named volumes may hold important data and are never cleaned up`}</p>
+    </Dialog>
   )
 }
 
@@ -430,11 +474,11 @@ function Defaults({ s, apply }: Props) {
           />
         </Off>
       </SettingRow>
-      <SettingRow title={t`Default subnet`} desc={<span className="font-mono">{d.subnet || bridge || t`Chosen by Docker`}</span>}>
-        <Button size="sm" disabled={locked} onClick={() => void editSubnet()}>
-          {t`Change`}
-        </Button>
-      </SettingRow>
+      <NavRow
+        title={t`Default subnet`}
+        value={d.subnet || bridge ? <span className="font-mono">{d.subnet || bridge}</span> : t`Chosen by Docker`}
+        onClick={locked ? undefined : () => void editSubnet()}
+      />
       <SettingRow title="IPv6" desc={t`Give containers IPv6 addresses`}>
         <Off when={locked}>
           <Toggle on={d.ipv6} label="IPv6" onChange={(ipv6) => void apply({ ipv6 }, t`IPv6 settings`)} />

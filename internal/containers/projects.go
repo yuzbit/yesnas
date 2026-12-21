@@ -274,6 +274,12 @@ func (s *Service) deploy(ctx context.Context, name, yaml string, pull bool) erro
 		return errors.New(p.Reason)
 	}
 	old, _ := slow.ReadFile(p.File)
+	if len(old) == 0 && yaml != "" {
+		// installed again into a folder whose data was kept: its database only opens with the passwords it was set up with
+		if before, err := slow.ReadFile(p.File + ".deleted"); err == nil {
+			yaml = keepSecrets(yaml, string(before))
+		}
+	}
 	fresh := yaml != "" && yaml != string(old)
 	if yaml == "" {
 		yaml = string(old)
@@ -374,7 +380,10 @@ func (s *Service) deployTo(p Project, old []byte, yaml string, res Checked, dirs
 	if t, ok := s.titles.Load(name); ok {
 		label = t.(string)
 	}
-	end := s.tasks.Begin("Containers", "Deploy "+label, fmt.Sprintf("Compose project · %d services", len(res.Services)))
+	_, report, end := s.tasks.BeginReport("Containers", "Deploy "+label, fmt.Sprintf("Compose project · %d services", len(res.Services)))
+	s.deploying.Lock()
+	s.reports[name] = report
+	s.deploying.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), deployTimeout)
 		defer cancel()
@@ -488,6 +497,9 @@ func (s *Service) line(name, text, tone string, pct int) {
 	d.Pct = max(d.Pct, pct)
 	s.deploys[name] = d
 	s.pub.Publish(topicDeploys, maps.Clone(s.deploys))
+	if report := s.reports[name]; report != nil && tone != "err" {
+		report(float64(d.Pct), strings.TrimPrefix(text, "$ "))
+	}
 }
 
 // note records how a failure can be fixed, and sends it to the web page along with the deployment result.
@@ -499,15 +511,26 @@ func (s *Service) note(name string, fixes []Fix, back bool) {
 	s.deploys[name] = d
 }
 
+// installing: an install or deploy is still running, so images may be downloading
+func (s *Service) installing() bool {
+	s.deploying.Lock()
+	defer s.deploying.Unlock()
+	for _, d := range s.deploys {
+		if !d.Done {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) endDeploy(name string, err error) {
 	if err != nil {
 		s.line(name, err.Error(), "err", 0)
 	} else {
 		s.line(name, "✓ Done", "ok", 100)
-		s.sweepOldImages()
 	}
 	s.deploying.Lock()
-	defer s.deploying.Unlock()
+	delete(s.reports, name)
 	d := s.deploys[name]
 	d.Done = true
 	if err != nil {
@@ -515,6 +538,10 @@ func (s *Service) endDeploy(name string, err error) {
 	}
 	s.deploys[name] = d
 	s.pub.Publish(topicDeploys, maps.Clone(s.deploys))
+	s.deploying.Unlock()
+	if err == nil {
+		s.sweepOldImages() // after this one counts as done, so it isn't taken for a running install
+	}
 }
 
 // down removes the project's containers and networks; data and volumes are kept.

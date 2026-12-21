@@ -171,6 +171,8 @@ type inspected struct {
 	HostConfig struct {
 		Memory        uint64
 		RestartPolicy struct{ Name string }
+		NetworkMode   string
+		PortBindings  map[string][]struct{ HostIP, HostPort string }
 	}
 	Mounts []struct {
 		Type, Name, Source, Destination string
@@ -203,6 +205,16 @@ func (r inspected) container() Container {
 			ip := net.ParseIP(b.HostIP)
 			p := Port{Host: port(b.HostPort), Container: port(num), Proto: proto, Local: ip != nil && ip.IsLoopback()}
 			if !slices.Contains(c.Ports, p) { // IPv4 and IPv6 each have one
+				c.Ports = append(c.Ports, p)
+			}
+		}
+	}
+	// on the host network nothing is published: the app is reached at the ports given when it was set up (an image's own list isn't
+	// trusted, as many apps are told to listen elsewhere)
+	if r.HostConfig.NetworkMode == "host" {
+		for spec := range r.HostConfig.PortBindings {
+			num, proto, _ := strings.Cut(spec, "/")
+			if p := (Port{Host: port(num), Container: port(num), Proto: cmp.Or(proto, "tcp")}); !slices.Contains(c.Ports, p) {
 				c.Ports = append(c.Ports, p)
 			}
 		}

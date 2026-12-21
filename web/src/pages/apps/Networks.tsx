@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Highlight } from '../../components/Highlight'
 import { change } from '../../api/docker'
 import type { Container, Engine, Network } from '../../api/types'
 import { DataTable, type Column } from '../../components/DataTable'
@@ -54,6 +55,7 @@ export function Networks({ docker, cts, creating, onCreated }: { docker: Engine;
       width: 'minmax(0,1fr)',
       cell: (n) => (
         <NameCell
+          q={q}
           icon={n.driver === 'host' ? ICON.monitor : n.driver === 'null' ? ICON.x : ICON.globe}
           tone={kind(n) === LAN ? 'bg-ok/10 text-ok' : undefined}
           name={n.name}
@@ -72,7 +74,9 @@ export function Networks({ docker, cts, creating, onCreated }: { docker: Engine;
       cell: (n) =>
         n.subnet ? (
           <div className="min-w-0 font-mono text-xs">
-            <div className="truncate text-ink-2">{n.subnet}</div>
+            <div className="truncate text-ink-2">
+              <Highlight text={n.subnet} q={q} />
+            </div>
             <div className="mt-0.5 truncate text-[11px] text-mute">{n.parent ? `${n.parent}${n.ipRange && ` · ${t`assigns ${n.ipRange}`}`}` : n.gateway && t`Gateway ${n.gateway}`}</div>
           </div>
         ) : (

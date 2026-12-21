@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,11 +13,73 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
+// pullWaits are the pauses before each new try. Registries such as Docker Hub now and then fail for a moment (a 502, a timeout);
+// the layers already downloaded are kept, so trying again only fetches the rest.
+var pullWaits = []time.Duration{3 * time.Second, 10 * time.Second, 30 * time.Second}
+
+// pulling lets one image download at a time
+var pulling sync.Mutex
+
 // Pull downloads an image; step reports progress from 0 to 100, and say receives the same output as docker pull, and may be nil.
+// A brief registry or network failure is tried again.
 func (d *Docker) Pull(ctx context.Context, ref string, step func(pct float64), say func(string)) error {
+	// one download at a time: two images unpacking the same layer at once can break each other ("failed to Lchown … no such file")
+	if !pulling.TryLock() {
+		if say != nil {
+			say("Waiting for another download to finish…")
+		}
+		pulling.Lock()
+	}
+	defer pulling.Unlock()
+	best := 0.0
+	ahead := func(p float64) { // a new try starts its count again; progress only moves forward
+		if p > best {
+			best = p
+			step(p)
+		}
+	}
+	for try := 0; ; try++ {
+		err := d.pullOnce(ctx, ref, ahead, say)
+		if err == nil || try == len(pullWaits) || !brief(err) || ctx.Err() != nil {
+			return err
+		}
+		if say != nil {
+			say(retryLine(try))
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(pullWaits[try]):
+		}
+	}
+}
+
+// retryLine says a download stopped and when it is tried again
+func retryLine(try int) string {
+	return fmt.Sprintf("Download interrupted. Trying again in %d seconds (attempt %d of %d)…", int(pullWaits[try].Seconds()), try+2, len(pullWaits)+1)
+}
+
+// brief: a registry or network failure that usually passes by itself. Not a missing image, no permission, or a rate limit
+func brief(err error) bool {
+	m := strings.ToLower(err.Error())
+	if strings.Contains(m, "toomanyrequests") || strings.Contains(m, "rate limit") {
+		return false
+	}
+	for _, s := range []string{" 500 ", " 502", " 503", " 504", "bad gateway", "service unavailable", "gateway timeout", "internal server error", "timeout", "timed out",
+		"connection reset", "unexpected eof", "tls handshake", "temporary failure", "broken pipe",
+		"failed to extract layer", "failed to register layer"} { // unpacking that collided with another download
+		if strings.Contains(m, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Docker) pullOnce(ctx context.Context, ref string, step func(pct float64), say func(string)) error {
 	if name := ref[strings.LastIndex(ref, "/")+1:]; !strings.ContainsAny(name, ":@") {
 		ref += ":latest"
 	}

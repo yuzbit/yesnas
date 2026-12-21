@@ -46,6 +46,7 @@ type Store interface {
 
 type Service struct {
 	Kept func() string // a USB stick system keeps its own storage pool directory, where new apps go by default; empty means none
+	Pool func() string // otherwise the first storage pool, so app data sits with the user's storage and not on the system drive; empty means none
 
 	docker    *Docker
 	pub       Publisher
@@ -69,6 +70,7 @@ type Service struct {
 	deploying sync.Mutex
 	titles    sync.Map // project name to the title its deploy task shows (see Setup)
 	deploys   map[string]Deploy
+	reports   map[string]func(pct float64, detail string) // each running deploy's background task, which shows its latest line
 
 	meter   meter
 	icons   *icons
@@ -78,7 +80,7 @@ type Service struct {
 }
 
 func New(ctx context.Context, d *Docker, p Publisher, r Recorder, t Tasks, st Store, root string) (*Service, error) {
-	s := &Service{icons: newIcons(), docker: d, pub: p, rec: r, tasks: t, store: st, root: root, deploys: map[string]Deploy{}, changed: make(chan struct{}, 1)}
+	s := &Service{icons: newIcons(), docker: d, pub: p, rec: r, tasks: t, store: st, root: root, deploys: map[string]Deploy{}, reports: map[string]func(float64, string){}, changed: make(chan struct{}, 1)}
 	s.current.Store(&[]Container{})
 	s.copyDir = s.copyAsRoot
 	prefs := Prefs{Off: []string{}, PruneEvery: "weekly", Auto: []string{}}

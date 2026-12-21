@@ -181,6 +181,40 @@ func TestLink(t *testing.T) {
 	}
 }
 
+// An app that has the multilingual set uses it; an older one gets the balanced set, once.
+func TestMultilingual(t *testing.T) {
+	for status, want := range map[string]string{
+		`"tier":"quality","tiers":["quality","multilingual"]`:      `{"tier":"multilingual"}`,
+		`"tier":"multilingual","tiers":["quality","multilingual"]`: "",
+		`"tier":"quality"`:  `{"tier":"balanced"}`,
+		`"tier":"balanced"`: "",
+	} {
+		got := ""
+		app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/ai/tier" {
+				b, _ := io.ReadAll(r.Body)
+				got += string(b)
+			}
+			if r.URL.Path == "/api/ai/status" {
+				_, _ = w.Write([]byte(`{"endpoint":{"mode":"remote","remote_url":"http://127.0.0.1:1","has_token":true},"connected":true,"config":{},` + status + `}`))
+				return
+			}
+			w.WriteHeader(404)
+		}))
+		s := &Service{
+			Engine: func(context.Context) (Engine, bool) {
+				return Engine{URL: "http://127.0.0.1:1", Token: "x", Model: "clipstral-1b"}, true
+			},
+			Admins: func(context.Context) []string { return []string{"root"} },
+		}
+		s.set([]App{{ID: "photos", Upstream: app.URL, ImportToken: token}})
+		if s.linkAll(t.Context()); got != want {
+			t.Error(status, got)
+		}
+		app.Close()
+	}
+}
+
 func TestFollow(t *testing.T) {
 	now := schedule{"idle", 1, 7}
 	for when, want := range map[string]schedule{
