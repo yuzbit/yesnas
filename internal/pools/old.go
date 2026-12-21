@@ -80,8 +80,13 @@ func old(tree []block, d block, pvs func() ([]pv, error)) (*storage.Old, error) 
 		if slices.ContainsFunc(b.Mountpoints, func(m string) bool { return m != "" }) {
 			err = errors.New("This drive is in use and can't be erased")
 		}
+		// only what the storage page lists as a pool can be deleted there; a member of an array that isn't running
+		// shares the array's ID too, but nothing is listed for it, so it is wiped here
+		if err != nil || !b.Listed() {
+			return
+		}
 		t, e := find(tree, b.UUID)
-		if err != nil || e != nil {
+		if e != nil {
 			return
 		}
 		if len(t.mounts) > 0 { // when btrfs spans several drives, the mount point shows on only one of them

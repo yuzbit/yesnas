@@ -32,7 +32,11 @@ func TestOld(t *testing.T) {
 	pvs := func() ([]pv, error) {
 		return []pv{{"sda1", "system"}, {"sdb", "system"}, {"md2", "nas"}, {"sdh", "used"}, {"sdk", "other"}}, nil
 	}
-	for name, ok := range map[string]bool{"sda": false, "sdb": false, "sdc": true, "sdd": true, "sde": true, "sdf": false, "sdg": false, "sdh": false, "sdi": false, "sdj": false, "sdk": true} {
+	// a drive from an earlier install: its EFI partition and a member of an array that isn't running
+	tree = append(tree, B{Kname: "sdl", Type: "disk", Children: []B{
+		{Kname: "sdl1", Type: "part", UUID: "AB12-CD34", Fstype: "vfat", Parttypename: "EFI System"},
+		{Kname: "sdl2", Type: "part", UUID: "stopped-md", Fstype: "linux_raid_member"}}})
+	for name, ok := range map[string]bool{"sdl": true, "sda": false, "sdb": false, "sdc": true, "sdd": true, "sde": true, "sdf": false, "sdg": false, "sdh": false, "sdi": false, "sdj": false, "sdk": true} {
 		d := tree[slices.IndexFunc(tree, func(b B) bool { return b.Kname == name })]
 		got, err := old(tree, d, pvs)
 		if (err == nil) != ok {

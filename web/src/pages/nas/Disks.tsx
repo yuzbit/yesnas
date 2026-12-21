@@ -58,6 +58,8 @@ export function Disks({ layout }: { layout: Layout }) {
     const x = diskTone(d)
     return x === 'ok' && !own(d).length && !d.system ? undefined : x
   }
+  // how a drive's owner is drawn in the list: the pool's name, or a coloured note when it belongs to none
+  const ownerTone = (d: Disk) => (own(d).length ? 'text-ink' : d.empty ? 'text-emerald-300/90' : d.system ? 'text-accent' : 'text-orange-300')
   const usedBy = (d: Disk) =>
     own(d)
       .map((p) => (p.spare === d.id ? t`${p.name} · Hot spare` : p.name))
@@ -87,16 +89,31 @@ export function Disks({ layout }: { layout: Layout }) {
     {
       key: 'model',
       header: t`Model`,
-      width: 'minmax(0,2.6fr)',
+      width: 'minmax(0,2.4fr)',
       cell: (d) => (
-        <span title={d.model} className="flex min-w-0 flex-col text-sm sm:flex-row sm:items-baseline sm:gap-1.5">
-          <span className="max-w-full truncate">{modelOf(d)}</span>
-          <span className="shrink-0 font-mono text-xs text-sub">{size(d.size)}</span>
+        <span title={d.model} className="flex min-w-0 items-center gap-3">
+          <DriveShape kind={d.kind} tone={tone(d)} id={d.id} className="size-5 shrink-0 text-sub" />
+          <span className="truncate text-sm">{modelOf(d)}</span>
         </span>
       ),
     },
+    {
+      key: 'size',
+      header: t`Capacity`,
+      width: '88px',
+      align: 'right',
+      cell: (d) => {
+        const [n, unit] = size(d.size).split(' ')
+        return (
+          <span className="whitespace-nowrap tabular-nums">
+            <span className="text-[15px] font-medium text-ink">{n}</span>
+            {unit && <span className="ml-1 text-xs text-sub">{unit}</span>}
+          </span>
+        )
+      },
+    },
     { key: 'serial', header: t`Serial number`, width: '132px', show: 'lg', cell: (d) => mono(d.serial || '—') },
-    { key: 'pool', header: t`Used by@disk`, width: 'minmax(0,1fr)', show: 'sm', cell: (d) => <span className="truncate text-sm text-sub">{usedBy(d)}</span> },
+    { key: 'pool', header: t`Used by@disk`, width: 'minmax(0,1fr)', show: 'sm', cell: (d) => <span className={cn('truncate text-sm', ownerTone(d))}>{usedBy(d)}</span> },
     { key: 'hours', header: t`Power-on`, width: '68px', align: 'right', show: 'md', cell: (d) => mono(d.smart ? `${d.smart.hours.toLocaleString()} h` : '—') },
     { key: 'cycles', header: t`Cycles`, width: '52px', align: 'right', show: 'md', cell: (d) => mono(d.smart?.cycles ?? '—') },
     { key: 'temp', header: t`Temp`, width: '48px', align: 'right', cell: (d) => mono(d.temp ? `${d.temp}°C` : '—', isHot(d)) },
@@ -105,7 +122,17 @@ export function Disks({ layout }: { layout: Layout }) {
       header: t`Health`,
       width: '64px',
       align: 'right',
-      cell: (d) => (d.smart?.testing != null ? <Bar pct={d.smart.testing} tone="bg-accent" className="w-full" thin /> : mono(d.smart?.score ?? '—', !!d.smart?.warn)),
+      cell: (d) =>
+        d.smart?.testing != null ? (
+          <Bar pct={d.smart.testing} tone="bg-accent" className="w-full" thin />
+        ) : d.smart ? (
+          <span className={cn('inline-flex items-center gap-1.5 text-sm tabular-nums', d.smart.warn ? 'text-orange-300' : 'text-ink')}>
+            <span className={cn('size-1.5 rounded-full', d.smart.warn ? 'bg-orange-400' : 'bg-emerald-400')} />
+            {d.smart.score}
+          </span>
+        ) : (
+          mono('—')
+        ),
     },
   ]
 
@@ -176,7 +203,7 @@ export function Disks({ layout }: { layout: Layout }) {
           rowKey={(x) => x.id}
           dense
           gap="gap-x-5"
-          rowClassName={() => 'min-h-10! py-1.5!'}
+          rowClassName={() => 'min-h-13! py-2!'}
           selected={(x) => open && x.id === sel}
           onRowClick={(x) => show(x.id)}
           rowMenu={(x) => [details(x), ...itemsOf(x)]}

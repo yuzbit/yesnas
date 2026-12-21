@@ -277,6 +277,12 @@ func layout(blocks []Block) Layout {
 	return l
 }
 
+// Listed says whether this layer shows up as a storage pool of its own: a file system (or a locked encrypted one) that
+// holds nothing else and isn't a boot partition. Array and LVM members, swap and empty partitions don't.
+func (b Block) Listed() bool {
+	return len(b.Children) == 0 && !slices.Contains(members, b.Fstype) && !b.boot()
+}
+
 func collect(b Block, disk, md string, pools map[string]*Pool, seen map[string]bool) {
 	if strings.HasPrefix(b.Type, "raid") {
 		md = b.Kname
