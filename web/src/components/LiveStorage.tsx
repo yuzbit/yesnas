@@ -5,11 +5,13 @@ import { manage } from '../api/pools'
 import { power } from '../api/system'
 import type { Pool } from '../api/types'
 import { cn } from '../lib/cn'
+import { Icon } from './Icon'
+import { ICON } from './icons'
 import { disk as size } from '../lib/format'
 import { t } from '../lib/i18n'
 import { useStore } from '../lib/store'
 import { Dialog } from './overlay'
-import { DialogActions } from './ui'
+import { Button, DialogActions } from './ui'
 
 /** Why a storage pool can't hold the USB stick system; empty when it can. Only Btrfs pools are searched at startup, and an encrypted one isn't unlocked yet */
 const unfit = (p: Pool) => (p.doing ? t`Busy` : p.fs !== 'btrfs' ? t`Not Btrfs` : p.enc ? t`Encrypted` : !p.mount ? t`Not mounted` : '')
@@ -22,28 +24,51 @@ export function LiveStorage() {
   if (!state) return null
   if (state === 'pending')
     return (
-      <p className="page flex flex-wrap items-center gap-x-3 pt-3 text-[13px] text-orange-300">
-        {t`System settings are saved to the pool. Restart to apply.`}
-        <button type="button" className="font-medium underline-offset-4 hover:underline" onClick={() => void power('reboot')}>
+      <Notice title={t`Restart to finish`} desc={t`System settings are saved to the pool. Restart to apply.`}>
+        <Button variant="primary" onClick={() => void power('reboot')}>
           {t`Restart`}
-        </button>
-      </p>
+        </Button>
+      </Notice>
     )
+  const lost = state === 'unavailable'
   return (
-    <p role="alert" className={`page flex flex-wrap items-center gap-x-3 pt-3 text-[13px] ${state === 'unavailable' ? 'text-red-300' : 'text-orange-300'}`}>
-      {state === 'unavailable'
-        ? t`The pool that keeps the system wasn't found. Changes made now are lost on restart.`
-        : t`Choose where to keep the system. Until you do, settings are lost on restart.`}
-      <a href="#/nas?tab=disks" className="font-medium underline-offset-4 hover:underline">
+    <Notice
+      red={lost}
+      title={lost ? t`The system pool wasn't found` : t`No system pool set up yet`}
+      desc={lost ? t`Changes made now are lost on restart.` : t`Choose a storage pool so accounts, settings and the database are kept after a restart.`}
+    >
+      <Button variant={pools.length ? 'secondary' : 'primary'} onClick={() => (location.hash = '#/nas?tab=disks')}>
         {t`Create storage pool`}
-      </a>
+      </Button>
       {pools.length > 0 && (
-        <button type="button" className="font-medium underline-offset-4 hover:underline" onClick={() => setOpen(true)}>
+        <Button variant="primary" onClick={() => setOpen(true)}>
           {t`Choose storage pool`}
-        </button>
+        </Button>
       )}
       <KeepDialog open={open} pools={pools} onClose={() => setOpen(false)} />
-    </p>
+    </Notice>
+  )
+}
+
+/** A notice across the top of the page: an icon, what is wrong and what to do about it */
+function Notice({ red, title, desc, children }: { red?: boolean; title: string; desc: string; children: React.ReactNode }) {
+  return (
+    <div className="page pt-3">
+      <div
+        role="alert"
+        className={cn(
+          'flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border px-5 py-3.5 sm:flex-nowrap',
+          red ? 'border-red-400/45 bg-red-400/[0.07]' : 'border-amber-300/45 bg-amber-300/[0.07]',
+        )}
+      >
+        <Icon d={ICON.alert} size={24} className={cn('shrink-0', red ? 'text-red-300' : 'text-amber-300')} />
+        <div className="min-w-0 flex-1">
+          <p className="text-[15px] font-semibold">{title}</p>
+          <p className="mt-0.5 text-[13px] text-sub">{desc}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">{children}</div>
+      </div>
+    </div>
   )
 }
 
