@@ -32,8 +32,6 @@ export default {
   "A system was found on this drive. It is updated to the USB stick's version, keeping files, accounts and settings.": '检测到已有系统。更新至 U 盘中的版本，保留文件、账号和设置。',
   'Its storage pool is in use. It is unmounted before formatting.': '它上面的存储池正在使用，格式化前会先卸载。',
   'The system takes about 4 GB. The rest of the drive becomes a storage pool for your data.': '系统约占 4 GB，硬盘其余空间会建成存储池，用来存数据。',
-  'System about 4 GB': '系统约 4 GB',
-  'Data {0}': '存数据 {0}',
   'System Drive': '系统盘',
   'Existing data will be erased': '原有数据将被清空',
   '{0}, will be erased': '{0}，会被清空',

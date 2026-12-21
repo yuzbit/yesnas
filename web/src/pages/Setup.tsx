@@ -423,7 +423,6 @@ function DiskPage({ info, onBack, onNext }: { info: SetupInfo; onBack: () => voi
                 {format && <p className="text-orange-300">{t`Existing data will be erased`}</p>}
               </>
             )}
-            {!keep && <Split d={x} />}
           </DriveRow>
         ))}
       </div>
@@ -440,18 +439,6 @@ const confirmErase = (list: SetupDisk[]) =>
     confirmText: t`Erase and use`,
     danger: true,
   })
-
-/** How an erased drive is split: about 4 GB for the system (see partition in the pools package), the rest for data */
-const SYSTEM_SIZE = 4.4e9
-function Split({ d }: { d: SetupDisk }) {
-  return (
-    <p className="text-sub tabular-nums">
-      {t`System about 4 GB`}
-      <span className="mx-2 text-dash">·</span>
-      {t`Data ${size(Math.max(0, d.size - SYSTEM_SIZE))}`}
-    </p>
-  )
-}
 
 /** What is on a drive now, as a small label next to its name */
 function DriveTag({ d }: { d: SetupDisk }) {
