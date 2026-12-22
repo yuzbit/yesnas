@@ -151,7 +151,7 @@ export function Updates({ s }: Props) {
           </Button>
         </SettingRow>
         <NavRow
-          title={t`Automatic updates`}
+          title={t`Automatic Ubuntu updates`}
           desc={u.security ? t`Every day between 6 and 7 AM. Won't restart automatically` : u.auto ? t`Notifies you when updates are available` : undefined}
           dot={u.auto ? 'ok' : 'mute'}
           value={u.all ? t`All updates` : u.security ? t`Security patches` : u.auto ? t`Check only` : t`Not enabled`}
@@ -219,7 +219,8 @@ function AutoDialog({ u, open, onClose }: { u: Upd; open: boolean; onClose: () =
       open={open}
       onClose={onClose}
       size="sm"
-      title={t`Automatic updates`}
+      title={t`Automatic Ubuntu updates`}
+      desc={t`YesNAS isn't included. When a new version is out, click Update on this page.`}
       footer={
         <DialogActions onCancel={onClose} disabled={same} onClick={save}>
           {t`Save`}
