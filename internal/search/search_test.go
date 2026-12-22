@@ -13,7 +13,7 @@ func TestNeed(t *testing.T) {
 		t.Error("no runtime kept:", got)
 	}
 	got := need("onnxruntime-openvino")
-	if len(got) != len(basePkgs)+1 || got[len(got)-1] != "onnxruntime-openvino" || len(need("onnxruntime")) != len(basePkgs)+1 {
+	if len(got) != len(basePkgs)+1 || got[len(got)-1] != "onnxruntime-openvino<2" || len(need("onnxruntime")) != len(basePkgs)+1 {
 		t.Error("with runtime:", got)
 	}
 	if slices.Contains(basePkgs, "onnxruntime-openvino") {

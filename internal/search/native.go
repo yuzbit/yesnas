@@ -26,15 +26,21 @@ const (
 	first  = 39003  // the recognition service's port is searched from here for a free one; the common 3003 is avoided so it does not clash with other apps
 )
 
-// tokenizers 1.0 reworked its API (no BertWordPieceTokenizer, no from_file), so the CLIP code needs an older one
-var basePkgs = []string{"fastapi>=0.115", "uvicorn>=0.32", "python-multipart>=0.0.18", "numpy>=2.0", "opencv-python-headless>=4.10", "pillow>=11", "tokenizers>=0.20,<1", "rapidocr>=3.0"}
+// The libraries are kept below their next major version: a new one may change its API and stop the service on new
+// installs (tokenizers 1.0 dropped BertWordPieceTokenizer and from_file). Raise a bound once the code runs on the new one.
+// Known to work: fastapi 0.168, uvicorn 0.58, python-multipart 0.0.37, numpy 2.5, opencv 5.1, pillow 13, tokenizers 0.23,
+// rapidocr 3.10, onnxruntime 1.24.
+var basePkgs = []string{"fastapi>=0.115,<1", "uvicorn>=0.32,<1", "python-multipart>=0.0.18,<0.1", "numpy>=2.0,<3", "opencv-python-headless>=4.10,<6", "pillow>=11,<14", "tokenizers>=0.20,<1", "rapidocr>=3.0,<4"}
+
+// runtimeBound keeps ONNX Runtime, whichever build, below 2.0 like the libraries above
+const runtimeBound = "<2"
 
 // need is the libraries the runtime environment should have: the shared ones, then the ONNX Runtime chosen for the graphics card.
 func need(pkg string) []string {
 	if pkg == "" { // installed before the choice was kept; leave its ONNX Runtime as it is
 		return basePkgs
 	}
-	return append(slices.Clone(basePkgs), pkg)
+	return append(slices.Clone(basePkgs), pkg+runtimeBound)
 }
 
 // runtime is the ONNX Runtime to install for this machine's graphics card, and what to do when its driver is not set up.
