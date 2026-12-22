@@ -3,6 +3,7 @@ import { containers } from './live'
 import { attempt, failed, request } from '../lib/http'
 import type { Container, Deploy, Engine, Fix } from './types'
 import { t } from '../lib/i18n'
+import { toast } from '../lib/toast'
 
 export type Action = 'start' | 'stop' | 'restart'
 /** Operation target: one container, or a whole Compose project */
@@ -110,6 +111,20 @@ export const checkYaml = (name: string, yaml: string) => request<Checked>('/api/
 /** An empty yaml means redeploy with the existing file */
 export const deploy = (name: string, yaml = '', pull = false) => change('PUT', `projects/${id(name)}`, { yaml, pull }, '')
 export const updateContainer = (c: Container) => change('POST', `containers/${c.id}/update`, {}, '')
+/** Asks the registry first: true when nothing newer is out, which it says instead of updating */
+async function latest(path: string) {
+  const r = await request<{ newer: boolean; known: boolean }>(`/api/v1/${path}/newer`, 'POST').catch(() => null)
+  if (!r?.known || r.newer) return false
+  toast.ok(t`Already the latest version`)
+  return true
+}
+export const upgradeContainer = async (c: Container) => ((await latest(`containers/${c.id}`)) ? null : updateContainer(c))
+export const upgradeProject = async (name: string) => ((await latest(`projects/${id(name)}`)) ? null : deploy(name, '', true))
+/** The image's version: what it says, else its tag unless that only says latest */
+export function versionOf(c: Container) {
+  const tag = /:([^/:@]+)$/.exec(c.image)?.[1] ?? ''
+  return c.version || (/^(latest|stable|main|master|release)$/.test(tag) ? '' : tag)
+}
 /** Install a single container from the store; progress is in deploys, same as deployments */
 export type App = Form & { user: string; shm: number; cmd: string[] }
 export const installApp = (a: App) => request<object>('/api/v1/apps', 'POST', a)

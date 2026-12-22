@@ -1,7 +1,7 @@
 import { Place } from '../../api/place'
 import { useEdit } from '../../api/access'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { adopt, checkYaml, deploy, engine, isUp, loadYaml, openWeb, pending, projectStatus, SELF, statusOf, webPort, type Checked } from '../../api/docker'
+import { adopt, checkYaml, deploy, engine, isUp, loadYaml, openWeb, pending, projectStatus, SELF, statusOf, upgradeProject, versionOf, webPort, type Checked } from '../../api/docker'
 import { deploys } from '../../api/live'
 import type { Container, Deploy, Project } from '../../api/types'
 import { Field, Input } from '../../components/form'
@@ -137,6 +137,11 @@ export function ProjectSheet({ p, cts, onClose, onEdit }: { p: Project | null; c
               {t`Open`}
             </Button>
           )}
+          {edit && !shown.reason && cs.some((c) => c.newer) && (
+            <Button size="sm" icon={ICON.download} variant="primary" disabled={busy} onClick={() => void upgradeProject(shown.name)}>
+              {t`Update@upgrade`}
+            </Button>
+          )}
         </div>
 
         {d && <DeployTrouble name={shown.name} d={d} />}
@@ -155,8 +160,16 @@ export function ProjectSheet({ p, cts, onClose, onEdit }: { p: Project | null; c
                   >
                     <AppIcon slug={ownIcon(c.project) ?? iconOf(c.image)} name={c.name} size={28} />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13px] font-medium">{c.name}</div>
-                      <div className="truncate font-mono text-[11px] text-mute">{c.image}</div>
+                      <div className="flex items-center gap-2 text-[13px] font-medium">
+                        <span className="truncate" title={c.name}>
+                          {c.service || c.name}
+                        </span>
+                        {c.newer && <span className="shrink-0 rounded bg-accent/15 px-1.5 py-px text-[10.5px] text-blue-300">{t`New version`}</span>}
+                      </div>
+                      <div className="truncate font-mono text-[11px] text-mute">
+                        {c.image}
+                        {versionOf(c) && <span className="text-sub"> · {versionOf(c)}</span>}
+                      </div>
                     </div>
                     <span className="hidden font-mono text-[11px] text-sub sm:block">{c.ports[0] && `${c.ports[0].host}:${c.ports[0].container}`}</span>
                     <Badge tone={statusOf(c).tone}>{statusOf(c).label}</Badge>

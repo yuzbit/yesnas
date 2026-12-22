@@ -20,6 +20,10 @@ type Container struct {
 	Mounts    []Mount   `json:"mounts"`
 	Networks  []Address `json:"networks"`
 	Env       []string  `json:"env"`
+	Service   string    `json:"service,omitempty"` // its service in the Compose project
+	Version   string    `json:"version,omitempty"` // the version its image gives, if any
+	Built     int64     `json:"built,omitempty"`   // when its image was built, Unix milliseconds
+	Newer     bool      `json:"newer,omitempty"`   // the registry has a newer image for its tag
 	file      string    // Compose file
 	service   string
 	restarts  int

@@ -79,11 +79,13 @@ type Service struct {
 	loading sync.Mutex // ensures the later-queried list is published later
 	changed chan struct{}
 	current atomic.Pointer[[]Container] // not modified after publishing
+	ups     updates
 }
 
 func New(ctx context.Context, d *Docker, p Publisher, r Recorder, t Tasks, st Store, root string) (*Service, error) {
 	s := &Service{icons: newIcons(), docker: d, pub: p, rec: r, tasks: t, store: st, root: root, deploys: map[string]Deploy{}, reports: map[string]func(float64, string){}, changed: make(chan struct{}, 1)}
 	s.current.Store(&[]Container{})
+	s.ups.images, s.ups.remote = map[string]imageInfo{}, map[string]string{}
 	s.copyDir = s.copyAsRoot
 	prefs := Prefs{Off: []string{}, PruneEvery: "weekly", Auto: []string{}}
 	if err := st.Load(ctx, prefsKey, &prefs); err != nil {
@@ -106,6 +108,7 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 	wg.Go(func() { s.watch(ctx) })
 	wg.Go(func() { s.tend(ctx) })
+	wg.Go(func() { s.checkUpdates(ctx) })
 	defer wg.Wait()
 
 	tick := time.NewTicker(usageEvery)
@@ -135,6 +138,7 @@ func (s *Service) reload(ctx context.Context) {
 		slog.Warn("list containers", "err", err)
 		list = []Container{}
 	}
+	s.versions(ctx, list)
 	s.current.Store(&list)
 	s.pub.Publish(topic, list)
 }

@@ -2,7 +2,7 @@ import { cn } from '../../lib/cn'
 import { Place } from '../../api/place'
 import { useEdit } from '../../api/access'
 import { useEffect, useState, type ReactNode } from 'react'
-import { isRisky, isUp, loadForm, loadSizes, openWeb, pending, pendingOf, SELF, statusOf, webPort, type Sizes } from '../../api/docker'
+import { isRisky, isUp, loadForm, loadSizes, openWeb, pending, pendingOf, SELF, statusOf, upgradeContainer, upgradeProject, versionOf, webPort, type Sizes } from '../../api/docker'
 import { containerUsage, deploys, host } from '../../api/live'
 import { useLogs } from '../../api/logs'
 import type { Container } from '../../api/types'
@@ -88,6 +88,12 @@ export function ContainerSheet({ c, onClose, onShell, onEdit }: { c: Container |
               {t`Open`}
             </Button>
           )}
+          {/* in a project, the whole project is brought up to date together */}
+          {edit && shown.newer && (
+            <Button size="sm" icon={ICON.download} variant="primary" disabled={!!action} onClick={() => void (shown.project ? upgradeProject(shown.project) : upgradeContainer(shown))}>
+              {t`Update@upgrade`}
+            </Button>
+          )}
           <div className="ml-auto">
             <Segmented
               size="sm"
@@ -134,6 +140,14 @@ function Overview({ c, log, trouble, onLogs }: { c: Container; log: ReactNode; t
       <KeyValues
         items={[
           [t`Container ID`, <span className="font-mono text-xs">{c.id.slice(0, 12)}</span>],
+          [
+            t`Version`,
+            <span className="flex items-center justify-end gap-2">
+              <span className="font-mono text-xs">{versionOf(c) || '—'}</span>
+              {!!c.built && <span className="text-xs text-sub">{t`Built ${ago(c.built)}`}</span>}
+              {c.newer && <Badge tone="info">{t`New version`}</Badge>}
+            </span>,
+          ],
           ...(c.project
             ? [
                 [

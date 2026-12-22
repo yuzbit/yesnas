@@ -216,6 +216,7 @@ export function Containers({ cts, onHub, onEdit, onEditStack }: { cts: Container
             <div className="ml-1 min-w-0">
               <div className="flex items-center gap-2">
                 <span className="truncate text-sm font-semibold">{r.name}</span>
+                {r.cs.some((c) => c.newer) && <span className="shrink-0 rounded bg-accent/15 px-1.5 py-px text-[10.5px] text-blue-300">{t`New version`}</span>}
                 <span className="hidden shrink-0 items-center gap-1 rounded bg-tint/[0.06] px-1.5 py-px text-[10.5px] text-sub sm:inline-flex">
                   <Icon d={ICON.layers} size={10} stroke={2} />
                   Compose · {r.cs.length}
@@ -237,8 +238,12 @@ export function Containers({ cts, onHub, onEdit, onEditStack }: { cts: Container
               </span>
             </span>
             <div className="min-w-0">
-              <div className={cn('truncate text-sm font-medium', !isUp(r.c) && 'text-sub')}>
-                <Highlight text={r.c.name} q={q} />
+              <div className={cn('flex items-center gap-2 text-sm font-medium', !isUp(r.c) && 'text-sub')}>
+                {/* inside a project the service says it; the container's own name ends in its number, -1 */}
+                <span className="truncate" title={r.c.name}>
+                  <Highlight text={(r.child && r.c.service) || r.c.name} q={q} />
+                </span>
+                {r.c.newer && <span className="shrink-0 rounded bg-accent/15 px-1.5 py-px text-[10.5px] text-blue-300">{t`New version`}</span>}
               </div>
               <div className="mt-0.5 truncate font-mono text-[11px] text-mute max-md:hidden">
                 <Highlight text={r.c.image} q={q} />

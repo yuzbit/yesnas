@@ -21,6 +21,14 @@ export type Container = {
   networks: { network: string; ip: string }[]
   /** Names only; values may be passwords, which the backend doesn't provide */
   env: string[]
+  /** Its service in the Compose project */
+  service?: string
+  /** The version its image gives, if any */
+  version?: string
+  /** When its image was built */
+  built?: number
+  /** The registry has a newer image for its tag */
+  newer?: boolean
 }
 /** Usage of running containers, indexed by container id; cpu is % of the whole machine, rx / tx are download and upload, bytes per second */
 export type Usage = Record<string, { cpu: number; mem: number; rx: number; tx: number }>

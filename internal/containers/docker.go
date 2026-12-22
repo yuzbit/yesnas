@@ -188,7 +188,7 @@ func (r inspected) container() Container {
 	c := Container{
 		ID: r.ID, Name: strings.TrimPrefix(r.Name, "/"), Image: r.Config.Image, ImageID: r.Image,
 		State: r.State.Status, ExitCode: r.State.ExitCode,
-		Project: r.Config.Labels[labelProject], Dir: r.Config.Labels[labelDir], file: r.Config.Labels[labelFile], service: r.Config.Labels[labelService], restarts: r.RestartCount, pid: r.State.Pid,
+		Project: r.Config.Labels[labelProject], Dir: r.Config.Labels[labelDir], file: r.Config.Labels[labelFile], service: r.Config.Labels[labelService], Service: r.Config.Labels[labelService], restarts: r.RestartCount, pid: r.State.Pid,
 		Restart: r.HostConfig.RestartPolicy.Name, MemLimit: r.HostConfig.Memory,
 		CreatedAt: r.Created.UnixMilli(),
 		Ports:     []Port{}, Mounts: []Mount{}, Networks: []Address{}, Env: []string{},

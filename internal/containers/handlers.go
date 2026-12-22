@@ -32,6 +32,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	s.keptRoutes(mux)
 	s.prefsRoutes(mux)
 	s.autoRoutes(mux)
+	s.updateRoutes(mux)
 	mux.HandleFunc("GET /api/v1/containers/{id}/logs", s.logs)
 	mux.HandleFunc("POST /api/v1/containers/{id}/{action}", s.actContainer)
 	mux.HandleFunc("POST /api/v1/projects/{name}/{action}", s.actProject)
