@@ -1,5 +1,5 @@
 import { createStore } from '../lib/store'
-import { containers } from './live'
+import { containers, deploys } from './live'
 import { attempt, failed, request } from '../lib/http'
 import type { Container, Deploy, Engine, Fix } from './types'
 import { t } from '../lib/i18n'
@@ -118,8 +118,21 @@ async function latest(path: string) {
   toast.ok(t`Already the latest version`)
   return true
 }
-export const upgradeContainer = async (c: Container) => ((await latest(`containers/${c.id}`)) ? null : updateContainer(c))
-export const upgradeProject = async (name: string) => ((await latest(`projects/${id(name)}`)) ? null : deploy(name, '', true))
+/** Updates being checked or started, as container:name or the project's name; each runs once at a time */
+export const upgrading = createStore<Record<string, true>>({})
+/** Whether an update of this container or project is under way: being checked, started, or deploying */
+export const updating = (key: string) => !!upgrading.get()[key] || (!!deploys.get()[key] && !deploys.get()[key].done)
+async function once(key: string, run: () => Promise<unknown>) {
+  if (updating(key)) return null
+  upgrading.set((u) => ({ ...u, [key]: true }))
+  try {
+    return await run()
+  } finally {
+    upgrading.set(({ [key]: _, ...rest }) => rest)
+  }
+}
+export const upgradeContainer = (c: Container) => once(`container:${c.name}`, async () => ((await latest(`containers/${c.id}`)) ? null : updateContainer(c)))
+export const upgradeProject = (name: string) => once(name, async () => ((await latest(`projects/${id(name)}`)) ? null : deploy(name, '', true)))
 /** The image's version: what it says, else its tag unless that only says latest */
 export function versionOf(c: Container) {
   const tag = /:([^/:@]+)$/.exec(c.image)?.[1] ?? ''

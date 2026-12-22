@@ -1,7 +1,7 @@
 import { Place } from '../../api/place'
 import { useEdit } from '../../api/access'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { adopt, checkYaml, deploy, engine, isUp, loadYaml, openWeb, pending, projectStatus, SELF, statusOf, upgradeProject, versionOf, webPort, type Checked } from '../../api/docker'
+import { adopt, checkYaml, deploy, engine, isUp, loadYaml, openWeb, pending, projectStatus, SELF, statusOf, updating, upgradeProject, upgrading, versionOf, webPort, type Checked } from '../../api/docker'
 import { deploys } from '../../api/live'
 import type { Container, Deploy, Project } from '../../api/types'
 import { Field, Input } from '../../components/form'
@@ -87,6 +87,7 @@ export function ProjectSheet({ p, cts, onClose, onEdit }: { p: Project | null; c
   const shown = useLast(p)
   const doing = useStore(pending)
   const deps = useStore(deploys)
+  useStore(upgrading) // redraw while an update is being checked
   const log = useLog(shown?.name ?? '', !!p)
   if (!shown) return null
 
@@ -138,7 +139,7 @@ export function ProjectSheet({ p, cts, onClose, onEdit }: { p: Project | null; c
             </Button>
           )}
           {edit && !shown.reason && cs.some((c) => c.newer) && (
-            <Button size="sm" icon={ICON.download} variant="primary" disabled={busy} onClick={() => void upgradeProject(shown.name)}>
+            <Button size="sm" icon={ICON.download} variant="primary" loading={updating(shown.name)} disabled={busy || updating(shown.name)} onClick={() => void upgradeProject(shown.name)}>
               {t`Update@upgrade`}
             </Button>
           )}

@@ -5,7 +5,8 @@ import { account, post } from '../api/auth'
 import { webApps } from '../api/webapps'
 import { choose, confirmState } from '../lib/confirm'
 import { useTouch } from '../lib/device'
-import { listDir, viewUrl } from '../api/files'
+import { home, listDir, loadHome, viewUrl } from '../api/files'
+import { place } from '../api/place'
 import { showPreview } from '../lib/previews'
 import { currentRoute, navigate } from '../lib/router'
 import { useStore } from '../lib/store'
@@ -106,6 +107,7 @@ async function changeAvatar(image: unknown) {
  * The app can ask the user for a folder on the NAS (app:pick-folder); it only gets the path (app:folder-picked, null when cancelled).
  * It can also ask for files with some extensions (app:pick-files, one or several); it gets their names and contents, read as
  * Files reads them, so only what the user may open (app:files-picked, null when cancelled).
+ * It can ask how folders are shown here (app:places with paths), and gets their names as Files shows them (app:placed): My Files/Downloads.
  */
 function WebApp({ id, shown: onScreen }: { id: string; shown: boolean }) {
   const apps = useStore(webApps)
@@ -206,6 +208,7 @@ function WebApp({ id, shown: onScreen }: { id: string; shown: boolean }) {
         reveal?: unknown
         ext?: unknown
         multiple?: unknown
+        paths?: unknown
       } | null
       if (e.origin !== location.origin || e.source !== frame.current?.contentWindow) return
       // a dialog of ours opens over the app: take the keyboard from the app, so Esc closes ours and not the app's own
@@ -227,6 +230,12 @@ function WebApp({ id, shown: onScreen }: { id: string; shown: boolean }) {
       if (m?.type === 'app:hello') setModal(false) // a fresh page has no dialog open
       if (m?.type === 'app:hello') return frame.current?.contentWindow?.postMessage({ type: 'app:inset', top: insetNow.current, tasks: true }, location.origin)
       if (m?.type === 'app:toast') return say(m)
+      if (m?.type === 'app:places' && typeof m.id === 'string' && Array.isArray(m.paths)) {
+        const paths = (m.paths as unknown[]).slice(0, 50).map((p) => (typeof p === 'string' ? p : ''))
+        return void (home.get() ? Promise.resolve() : loadHome()).then(() =>
+          frame.current?.contentWindow?.postMessage({ type: 'app:placed', id: m.id, names: paths.map((p) => (p ? place(p) : '')) }, location.origin),
+        )
+      }
       if (m?.type === 'app:error') return complain(m)
       if (m?.type === 'app:confirm' && typeof m.id === 'string')
         return void ask(m).then((answer) => frame.current?.contentWindow?.postMessage({ type: 'app:confirmed', id: m.id, ...answer }, location.origin))

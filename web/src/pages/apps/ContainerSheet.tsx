@@ -2,7 +2,7 @@ import { cn } from '../../lib/cn'
 import { Place } from '../../api/place'
 import { useEdit } from '../../api/access'
 import { useEffect, useState, type ReactNode } from 'react'
-import { isRisky, isUp, loadForm, loadSizes, openWeb, pending, pendingOf, SELF, statusOf, upgradeContainer, upgradeProject, versionOf, webPort, type Sizes } from '../../api/docker'
+import { isRisky, isUp, loadForm, loadSizes, openWeb, pending, pendingOf, SELF, statusOf, updating, upgradeContainer, upgradeProject, upgrading, versionOf, webPort, type Sizes } from '../../api/docker'
 import { containerUsage, deploys, host } from '../../api/live'
 import { useLogs } from '../../api/logs'
 import type { Container } from '../../api/types'
@@ -36,6 +36,7 @@ export function ContainerSheet({ c, onClose, onShell, onEdit }: { c: Container |
   const id = c?.id
   // Update and store-install progress; the container is recreated on update, so look it up by name
   const deps = useStore(deploys)
+  useStore(upgrading) // redraw while an update is being checked
   const key = `container:${shown?.name}`
   const update = !!deps[key] || !!shown?.project
   const log = useLog(update ? key : (shown?.name ?? ''), !!c)
@@ -90,7 +91,14 @@ export function ContainerSheet({ c, onClose, onShell, onEdit }: { c: Container |
           )}
           {/* in a project, the whole project is brought up to date together */}
           {edit && shown.newer && (
-            <Button size="sm" icon={ICON.download} variant="primary" disabled={!!action} onClick={() => void (shown.project ? upgradeProject(shown.project) : upgradeContainer(shown))}>
+            <Button
+              size="sm"
+              icon={ICON.download}
+              variant="primary"
+              loading={updating(shown.project || `container:${shown.name}`)}
+              disabled={!!action || updating(shown.project || `container:${shown.name}`)}
+              onClick={() => void (shown.project ? upgradeProject(shown.project) : upgradeContainer(shown))}
+            >
               {t`Update@upgrade`}
             </Button>
           )}

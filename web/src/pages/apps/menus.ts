@@ -1,4 +1,4 @@
-import { change, isUp, loadLeftovers, openWeb, pending, pendingOf, SELF, upgradeContainer, upgradeProject, webPort } from '../../api/docker'
+import { change, isUp, loadLeftovers, openWeb, pending, pendingOf, SELF, updating, upgradeContainer, upgradeProject, webPort } from '../../api/docker'
 import { containers, deploys } from '../../api/live'
 import type { Container, Project } from '../../api/types'
 import { ICON } from '../../components/icons'
@@ -63,7 +63,7 @@ export function containerMenu(c: Container, onShell: () => void, onEdit: () => v
     ...(port && !inSheet ? [{ label: t`Open web UI`, icon: ICON.external, onSelect: () => openWeb(port) }] : []),
     { divider: true },
     { label: t`Restart`, icon: ICON.refresh, disabled: busy || !isUp(c), onSelect: () => run(targetOf(c), 'restart') },
-    { label: t`Update@upgrade`, icon: ICON.download, disabled: busy || own, onSelect: async () => void ((await upgradeContainer(c)) && navigate(`#/apps?tab=containers&id=${c.id}`)) },
+    { label: t`Update@upgrade`, icon: ICON.download, disabled: busy || own || updating(`container:${c.name}`) || (!!c.project && updating(c.project)), onSelect: async () => void ((await upgradeContainer(c)) && navigate(`#/apps?tab=containers&id=${c.id}`)) },
     { label: t`Copy container ID`, icon: ICON.copy, onSelect: () => copyText(c.id.slice(0, 12), t`Container ID copied`) },
     { divider: true },
     {
@@ -94,7 +94,7 @@ export function projectMenu(p: Project, onEdit: (name: string) => void): MenuIte
     // A partly running project can also start the rest
     ...(up && !cs.every(isUp) ? [{ label: t`Start all services`, icon: ICON.play, disabled: busy, onSelect: () => run(projectTarget(p.name), 'start') }] : []),
     { label: t`Restart all services`, icon: ICON.refresh, disabled: busy || !up, onSelect: () => run(projectTarget(p.name), 'restart') },
-    { label: t`Update@upgrade`, icon: ICON.download, disabled: busy || !!p.reason, onSelect: () => void upgradeProject(p.name) },
+    { label: t`Update@upgrade`, icon: ICON.download, disabled: busy || !!p.reason || updating(p.name), onSelect: () => void upgradeProject(p.name) },
     { label: t`Copy project path`, icon: ICON.copy, disabled: !p.dir, onSelect: () => copyText(p.dir, t`Path copied`) },
     { divider: true },
     {
