@@ -6,7 +6,7 @@
 #   <platform>=<file>      a file to upload, e.g. linux-amd64=bin/yesnas.tar.zst
 #   <platform>=@<ref>      no upload, just an address: image=@ghcr.io/example/app:1.2.0 or android=@https://…
 #   -c, --channel beta     default stable
-#   -n, --notes <file>     what's new, one item per line (or piped on stdin)
+#   -n, --notes <file>     what's new, one item per line (or piped on stdin); for yesnas, every item in Chinese and in English
 #   -m, --min-build <n>    builds below n must update
 #
 # Server: RELEASE_SERVER or ~/.releases/server. Token: RELEASE_TOKEN or ~/.releases/token (made in the admin page).
@@ -30,6 +30,11 @@ while [ $# -gt 0 ]; do
 done
 [ ${#SPECS[@]} -gt 0 ] || die "no files"
 [ -z "$NOTES" ] && [ ! -t 0 ] && NOTES=$(cat)
+# YesNAS shows each reader the lines in their own language, so every item is needed in both
+if [ "$APP" = yesnas ]; then
+  read -r zh en < <(jq -rn --arg n "$NOTES" '[$n | split("\n")[] | select(test("\\S")) | test("[\u3400-\u9fff]")] | "\(map(select(.)) | length) \(map(select(not)) | length)"')
+  [ "$zh" -gt 0 ] && [ "$zh" = "$en" ] || die "write every item of the notes in Chinese and in English, one line each (now $zh Chinese, $en English)"
+fi
 
 SERVER=${RELEASE_SERVER:-$(cat ~/.releases/server 2>/dev/null || true)}
 TOKEN=${RELEASE_TOKEN:-$(tr -d '[:space:]' < ~/.releases/token 2>/dev/null || true)}
