@@ -214,7 +214,7 @@ export default {
   'Models@ai': '模型管理',
   'Image recognition': '图片识别',
   'Face recognition': '人脸识别',
-  'Hardware acceleration': '硬件加速',
+  'Compute device': '计算设备',
   'Photo search model': '图片搜索模型',
   LAN: '局域网',
   'Downloaded models': '已下载模型',

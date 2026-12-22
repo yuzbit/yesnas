@@ -26,7 +26,8 @@ const (
 	first  = 39003  // the recognition service's port is searched from here for a free one; the common 3003 is avoided so it does not clash with other apps
 )
 
-var basePkgs = []string{"fastapi>=0.115", "uvicorn>=0.32", "python-multipart>=0.0.18", "numpy>=2.0", "opencv-python-headless>=4.10", "pillow>=11", "tokenizers>=0.20", "rapidocr>=3.0"}
+// tokenizers 1.0 reworked its API (no BertWordPieceTokenizer, no from_file), so the CLIP code needs an older one
+var basePkgs = []string{"fastapi>=0.115", "uvicorn>=0.32", "python-multipart>=0.0.18", "numpy>=2.0", "opencv-python-headless>=4.10", "pillow>=11", "tokenizers>=0.20,<1", "rapidocr>=3.0"}
 
 // need is the libraries the runtime environment should have: the shared ones, then the ONNX Runtime chosen for the graphics card.
 func need(pkg string) []string {

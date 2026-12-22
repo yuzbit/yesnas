@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { loadPerf, type Perf, usePhotos } from '../../../api/photos'
 import { ai, changeModel, installDriver, loadAi, saveAi, type Ai } from '../../../api/search'
 import { power } from '../../../api/system'
@@ -35,7 +35,14 @@ const best = (a: Ai) => MODELS.find((m) => a.memory >= m.need)!.id
 /** Recognize text and content in images for search; the Photos app uses it too, see internal/webapps/engine.go */
 export function SmartLook() {
   useMinute()
-  const a = useStore(ai)
+  const live = useStore(ai)
+  // While the service restarts (a new graphics setting, a start) it answers nothing for a few seconds: keep what it said last
+  // on screen rather than hiding the settings and models, so the page doesn't flicker
+  const last = useRef<Ai | null>(null)
+  if (live?.state === 'on') last.current = live
+  else if (live && live.state !== 'starting') last.current = null
+  const a = live?.state === 'starting' && last.current ? { ...last.current, state: live.state, setup: live.setup } : live
+  const up = a?.state === 'on' || (a?.state === 'starting' && !!last.current)
   const photos = usePhotos()?.name // uses the same model
   const busy = !!a?.setup.busy
   const [picking, setPicking] = useState(false)
@@ -177,7 +184,7 @@ export function SmartLook() {
           </SettingRow>
         )}
       </SettingsPanel>
-      {a?.state === 'on' && (
+      {up && (
         <>
           <SettingsPanel title={t`Run settings`}>
             <SettingRow title={t`Schedule`} desc={idle ? t`Paused. Won't start automatically` : whenText(a.when)}>
@@ -190,7 +197,7 @@ export function SmartLook() {
                 className="w-32"
               />
             </SettingRow>
-            <SettingRow title={t`Hardware acceleration`} desc={accel()}>
+            <SettingRow title={t`Compute device`} desc={accel()}>
               {a.gpu && (
                 <Select
                   size="sm"
