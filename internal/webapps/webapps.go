@@ -77,6 +77,9 @@ type Service struct {
 	// the recognition service apps may use (see engine.go), and the names of the admins
 	Engine func(context.Context) (Engine, bool)
 	Admins func(ctx context.Context) []string
+	// Gone says an app YesNAS installed itself has no Compose project any more, so it isn't listed: one deleted
+	// before YesNAS removed its entry together with its project still had its place in the navigation
+	Gone func(id string) bool
 
 	ctx     context.Context // ends with the program
 	store   *settings.Store
@@ -214,6 +217,9 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	apps := public(s.apps)
 	s.mu.Unlock()
+	if s.Gone != nil {
+		apps = slices.DeleteFunc(apps, func(a App) bool { return s.Gone(a.ID) })
+	}
 	if !auth.IsAdmin(r.Context()) {
 		for i := range apps {
 			apps[i].Upstream = ""
@@ -237,6 +243,23 @@ func (s *Service) Add(ctx context.Context, a App) error {
 	}
 	s.set(apps)
 	slog.Info("web app added", "id", a.ID)
+	return nil
+}
+
+// Remove takes an app out of the list; one that isn't there is no error
+func (s *Service) Remove(ctx context.Context, id string) error {
+	s.mu.Lock()
+	apps := slices.DeleteFunc(slices.Clone(s.apps), func(x App) bool { return x.ID == id })
+	same := len(apps) == len(s.apps)
+	s.mu.Unlock()
+	if same {
+		return nil
+	}
+	if err := s.store.Save(ctx, key, apps); err != nil {
+		return err
+	}
+	s.set(apps)
+	slog.Info("web app removed", "id", id)
 	return nil
 }
 

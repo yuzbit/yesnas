@@ -156,6 +156,25 @@ func (s *Service) apps(ctx context.Context) ([]App, error) {
 	return out, nil
 }
 
+// Ours says id is one of the apps of the list, as last read; the list is read in the background when it hasn't been yet,
+// so this never waits for the release center
+func (s *Service) Ours(id string) bool {
+	s.mu.Lock()
+	apps := s.cached
+	s.mu.Unlock()
+	if apps == nil {
+		go func() { _, _ = s.apps(context.Background()) }()
+	}
+	return slices.ContainsFunc(apps, func(a App) bool { return a.ID == id })
+}
+
+// Installing says id was picked and waits to be installed, or is being installed
+func (s *Service) Installing(ctx context.Context, id string) bool {
+	var p pending
+	_ = s.store.Load(ctx, key, &p)
+	return slices.Contains(p.Apps, id)
+}
+
 func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/setup/apps", s.offer)
 	mux.HandleFunc("POST /api/v1/setup/apps", s.pick)

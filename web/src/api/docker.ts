@@ -98,6 +98,8 @@ export type Checked = { error: string; line?: number; services: string[]; digest
 export async function change<T = object>(method: 'POST' | 'PUT' | 'DELETE', path: string, body: unknown, done: string, desc?: string): Promise<T | null> {
   const out = await attempt(request<T>(`/api/v1/${path}`, method, body), done, desc)
   void loadEngine()
+  // a deleted project takes the page YesNAS set up for it out of the navigation
+  if (out && method === 'DELETE' && path.startsWith('projects/')) void import('./webapps').then((w) => w.loadWebApps())
   return out
 }
 

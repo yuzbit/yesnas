@@ -282,6 +282,17 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 	picked.Has, picked.Folder, picked.SavedEnv, picked.Setup = docker.Has, docker.Folder, docker.SavedEnv, docker.Setup
 	picked.Client, picked.AddWeb, picked.Lang = login.AddClient, embedded.Add, settingsPage.Lang
 	picked.Host = func() string { return "http://127.0.0.1:" + strconv.Itoa(front.Info().HTTP) }
+	// an app from the list goes from the navigation with its Compose project, so it can be installed again
+	docker.Deleted = func(ctx context.Context, name string) {
+		if picked.Ours(name) {
+			if err := embedded.Remove(context.WithoutCancel(ctx), name); err != nil {
+				slog.Warn("remove web app", "id", name, "err", err)
+			}
+		}
+	}
+	embedded.Gone = func(id string) bool {
+		return picked.Ours(id) && !docker.Has(id) && !picked.Installing(context.Background(), id)
+	}
 	guard, err := security.New(ctx, prefs, journal)
 	if err != nil {
 		return err

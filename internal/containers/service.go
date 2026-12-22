@@ -47,6 +47,8 @@ type Store interface {
 type Service struct {
 	Kept func() string // a USB stick system keeps its own storage pool directory, where new apps go by default; empty means none
 	Pool func() string // otherwise the first storage pool, so app data sits with the user's storage and not on the system drive; empty means none
+	// Deleted is told a Compose project was deleted, so what was set up with it (its page inside YesNAS) goes too
+	Deleted func(ctx context.Context, name string)
 
 	docker    *Docker
 	pub       Publisher

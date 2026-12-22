@@ -571,5 +571,8 @@ func (s *Service) down(ctx context.Context, name string) error {
 		_ = os.Rename(p.File, p.File+".deleted")
 	}
 	s.rec.Record(events.Warn, "Containers", "Deleted Compose project "+name)
+	if s.Deleted != nil {
+		s.Deleted(ctx, name)
+	}
 	return nil
 }
