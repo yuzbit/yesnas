@@ -1,5 +1,6 @@
 import { KIND_ICON, kindOf } from '../../api/files'
 import { useState } from 'react'
+import { kindName } from '../../api/usage'
 import type { Item, Root } from '../../api/space'
 import { Icon } from '../../components/Icon'
 import { ICON } from '../../components/icons'
@@ -38,17 +39,19 @@ export function stale(folders: Item[], files: Item[]) {
 }
 
 /** One row of a folder or file; click a folder to see the next level, a file goes to where it is */
-/** Share: a small pill whose fill is as full as the share; the larger the share, the deeper the blue and the brighter the text, using only one color */
-function Share({ n, total }: { n: number; total: number }) {
-  const f = Math.min(1, n / total)
-  const deep = Math.min(1, f * 2.5) // 40% or more is the deepest
+/** Share of the used space: a thin bar and the percentage */
+function Bar({ n, total, className }: { n: number; total: number; className?: string }) {
   return (
-    <span
-      title={t`${pct(n, total)} of total usage`}
-      className={cn('relative flex h-5 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-tint/[0.05] text-[11px] tabular-nums', f >= 0.2 ? 'text-ink' : 'text-sub')}
-    >
-      <span className="absolute inset-y-0 left-0" style={{ width: `${f * 100}%`, background: `rgba(76, 141, 255, ${0.22 + deep * 0.48})` }} />
-      <span className="relative">{pct(n, total)}</span>
+    <span className={cn('h-1 overflow-hidden rounded-full bg-track', className)}>
+      <span className="block h-full min-w-0.5 rounded-full bg-accent" style={{ width: `${Math.min(1, n / total) * 100}%` }} />
+    </span>
+  )
+}
+
+function Share({ n, total }: { n: number; total: number }) {
+  return (
+    <span className="w-9 shrink-0 text-right text-[13px] text-sub tabular-nums" title={t`${pct(n, total)} of total usage`}>
+      {pct(n, total)}
     </span>
   )
 }
@@ -56,7 +59,8 @@ function Share({ n, total }: { n: number; total: number }) {
 /** Percentage of the total: write <1% when under 1% */
 const pct = (n: number, total: number) => (n / total < 0.01 ? '<1%' : `${Math.round((n / total) * 100)}%`)
 
-function ItemRow({ x, total, onOpen }: { x: Item; total?: number; onOpen: (p: string) => void }) {
+/** deep keeps the room of the arrow that folders have, so the numbers of all rows line up */
+function ItemRow({ x, total, deep, onOpen }: { x: Item; total?: number; deep: boolean; onOpen: (p: string) => void }) {
   const dir = x.kind === 'dir'
   const note = [idle(x.mod)].filter(Boolean)
   // No progress bar: file type icon on the left, size and share on the right
@@ -64,7 +68,10 @@ function ItemRow({ x, total, onOpen }: { x: Item; total?: number; onOpen: (p: st
     <>
       <Icon d={dir ? ICON.folder : KIND_ICON[kindOf({ name: nameOf(x.path!) })]} size={16} stroke={1.6} className="shrink-0 text-sub" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm">{nameOf(x.path!)}</span>
+        <span className="flex min-w-0 items-baseline gap-2.5">
+          <span className="truncate text-sm">{nameOf(x.path!)}</span>
+          {!dir && x.main && x.main !== 'file' && <span className="shrink-0 text-xs text-sub @max-[36rem]:hidden">{kindName(x.main)}</span>}
+        </span>
         {note.length > 0 && (
           <span className="mt-0.5 flex gap-2 truncate text-xs text-mute">
             {note.map((n, i) => (
@@ -75,10 +82,11 @@ function ItemRow({ x, total, onOpen }: { x: Item; total?: number; onOpen: (p: st
           </span>
         )}
       </span>
+      {!!total && <Bar n={x.bytes} total={total} className="hidden w-32 shrink-0 @[36rem]:block" />}
       {/* Under 1 GB, write in MB or KB, so small files are not all 0 GB */}
-      <span className="shrink-0 text-sm tabular-nums">{x.bytes < 1e9 ? bytes(x.bytes) : disk(x.bytes)}</span>
+      <span className="w-20 shrink-0 text-right text-[13px] tabular-nums">{x.bytes < 1e9 ? bytes(x.bytes) : disk(x.bytes)}</span>
       {!!total && <Share n={x.bytes} total={total} />}
-      {dir ? <Icon d={ICON.chevronRight} size={14} stroke={1.8} className="-ml-1 shrink-0 text-mute" /> : <span className="-ml-1 w-[14px] shrink-0" />}
+      {dir ? <Icon d={ICON.chevronRight} size={14} stroke={1.8} className="-ml-1 shrink-0 text-mute" /> : deep && <span className="-ml-1 w-[14px] shrink-0" />}
     </>
   )
   return dir ? (
@@ -92,6 +100,8 @@ function ItemRow({ x, total, onOpen }: { x: Item; total?: number; onOpen: (p: st
   )
 }
 
+const hasDirs = (list: Item[]) => list.some((x) => x.kind === 'dir')
+
 /** total is the total used for the percentage, e.g. how much this level or the whole storage pool uses. Beyond max, the rest is shown when asked for */
 export function ItemList({ list, total, onOpen, max = Infinity }: { list: Item[]; total?: number; onOpen: (p: string) => void; max?: number }) {
   const [all, setAll] = useState(false)
@@ -99,7 +109,7 @@ export function ItemList({ list, total, onOpen, max = Infinity }: { list: Item[]
   return (
     <>
       {(long && !all ? list.slice(0, max - 1) : list).map((x) => (
-        <ItemRow key={x.path} x={x} total={total} onOpen={onOpen} />
+        <ItemRow key={x.path} x={x} total={total} deep={hasDirs(list)} onOpen={onOpen} />
       ))}
       {long && (
         <button type="button" onClick={() => setAll(!all)} className="w-full border-t border-tint/[0.05] py-2.5 text-[13px] text-sub transition-colors hover:text-ink">
@@ -152,14 +162,15 @@ export function Explorer({ root, dir, folders, files, onOpen }: { root: Root; di
       <div className={cn(steps.length > 1 && 'mt-3')}>
         {/* Each folder starts short again */}
         <ItemList key={dir} list={list} total={root.used} onOpen={onOpen} max={MOST - (snaps > 0 ? 1 : 0) - (rest > total / 100 ? 1 : 0)} />
-        {snaps > 0 && <Extra icon={ICON.camera} name={t`Snapshots`} n={snaps} total={root.used} />}
+        {snaps > 0 && <Extra icon={ICON.camera} name={t`Snapshots`} n={snaps} total={root.used} deep={hasDirs(list)} />}
         {rest > total / 100 && (
           <div className="flex items-center gap-3 border-t border-tint/[0.05] py-2.5 text-sm text-sub">
             <Icon d={ICON.file} size={16} stroke={1.6} className="shrink-0 text-mute" />
             <span className="flex-1">{dir === root.path ? (root.system ? t`System and small files` : t`Small files`) : list.length ? t`Other small files` : t`All small files`}</span>
-            <span className="tabular-nums">{disk(rest)}</span>
+            <Bar n={rest} total={root.used} className="hidden w-32 shrink-0 @[36rem]:block" />
+            <span className="w-20 shrink-0 text-right text-[13px] tabular-nums">{disk(rest)}</span>
             <Share n={rest} total={root.used} />
-            <span className="-ml-1 w-[14px]" />
+            {hasDirs(list) && <span className="-ml-1 w-[14px]" />}
           </div>
         )}
       </div>
@@ -168,14 +179,15 @@ export function Explorer({ root, dir, folders, files, onOpen }: { root: Root; di
 }
 
 /** A row that is neither a folder nor a single file, such as a snapshot */
-function Extra({ icon, name, n, total }: { icon: string; name: string; n: number; total: number }) {
+function Extra({ icon, name, n, total, deep }: { icon: string; name: string; n: number; total: number; deep: boolean }) {
   return (
     <div className="flex items-center gap-3 border-t border-tint/[0.05] py-2.5 text-sm first:border-t-0">
       <Icon d={icon} size={16} stroke={1.6} className="shrink-0 text-sub" />
       <span className="flex-1">{name}</span>
-      <span className="tabular-nums">{disk(n)}</span>
+      <Bar n={n} total={total} className="hidden w-32 shrink-0 @[36rem]:block" />
+            <span className="w-20 shrink-0 text-right text-[13px] tabular-nums">{disk(n)}</span>
       <Share n={n} total={total} />
-      <span className="-ml-1 w-[14px]" />
+      {deep && <span className="-ml-1 w-[14px]" />}
     </div>
   )
 }

@@ -163,7 +163,7 @@ export default {
   Audio: '音频',
   Document: '文档',
   Archive: '压缩包',
-  'Disk image': '光盘映像',
+  'Disk image': '镜像',
   'My Files': '我的文件',
   'Upload folder': '上传文件夹',
   Snapshot: '快照',

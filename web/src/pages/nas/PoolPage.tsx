@@ -2,7 +2,7 @@ import { menuFor, usePageLevel } from '../../api/access'
 import { attempt, request } from '../../lib/http'
 import { toast } from '../../lib/toast'
 import { confirm } from '../../lib/confirm'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Place } from '../../api/place'
 import { act, home, loadHome, poolFolder, type Home } from '../../api/files'
 import { rescan, useSpace, type Dupe, type Growth, type Root } from '../../api/space'
@@ -10,9 +10,8 @@ import { leftText } from '../../api/tasks'
 import { poolBusy } from '../../api/pools'
 import { useStore } from '../../lib/store'
 import type { Disk, Pool } from '../../api/types'
-import { kindHex, kindName, partsOf, useKinds, withEmpty } from '../../api/usage'
-import { Amount } from '../../components/Amount'
-import { Columns, Donut, Ring } from '../../components/charts'
+import { kindHex, kindName, useKinds } from '../../api/usage'
+import { Columns } from '../../components/charts'
 import { Segmented } from '../../components/form'
 import { Icon } from '../../components/Icon'
 import { ICON } from '../../components/icons'
@@ -21,9 +20,11 @@ import { Button, Dot, Knock, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { locale, t } from '../../lib/i18n'
 import { copyText } from '../../lib/copy'
-import { bytes, disk, diskUsed, mdhm } from '../../lib/format'
+import { bytes, disk, mdhm } from '../../lib/format'
 import { navigate, useQueryParam } from '../../lib/router'
+import { CapacityCard } from './CapacityCard'
 import { DriveShape } from './DriveShape'
+import { bySize, partLink, poolParts, share } from './localPools'
 import { removeSpare } from './poolActions'
 import { byBay, diskTone, fsName, isHot, levelDesc, modelOf, poolInfo, rateText, slotOf, slowSlot, TONE_TEXT } from './poolUtils'
 import { Explorer, fileLink, folderLink, inside, ItemList, MOST, stale } from './SpaceParts'
@@ -41,7 +42,7 @@ export function PoolPage({ pool: p, pools, disks, items, onSpare, onReplace }: {
   const dir = useQueryParam('dir')
   const list = useQueryParam('list') as List | null
   const ds = disks.filter((d) => p.disks.includes(d.id)).sort(byBay)
-  const { health, pct, sizes } = poolInfo(p, ds, p.doing)
+  const { health, sizes } = poolInfo(p, ds, p.doing)
   const roots = r?.roots ?? []
   const scanned = roots.find((x) => x.path === p.mount)
   // The space scan is kept until the next one, so its totals can be old (a pool that filled up since); take used and free from the live
@@ -58,9 +59,9 @@ export function PoolPage({ pool: p, pools, disks, items, onSpare, onReplace }: {
   }, [scanned, busy, p.id, p.used])
   const go = (more: Record<string, string> = {}, id = p.id) => navigate(`#/nas?${new URLSearchParams({ tab: 'pools', pool: id, ...more })}`)
   const local = pools.filter((x) => x.mount || x.id === p.id)
-  // With many disks the disk card takes a full row with four columns; otherwise the space breakdown on the left gets stretched tall with empty space below
-  const wide = ds.length > WIDE
-  const hw = <HardwareCard pool={p} ds={ds} disks={disks} sizes={sizes} wide={wide} onSpare={onSpare} onReplace={onReplace} />
+  const kinds = useKinds()
+  const each = [poolParts(p, kinds, r?.roots)]
+  const hw = <HardwareCard pool={p} ds={ds} disks={disks} sizes={sizes} onSpare={onSpare} onReplace={onReplace} />
   // Common actions are buttons, the rest go in the menu; snapshots are further down this page, so no link is needed
   const named = (x: MenuItem): x is Extract<MenuItem, { label: string }> => 'label' in x
   const usable = menuFor(items, usePageLevel())
@@ -125,31 +126,19 @@ export function PoolPage({ pool: p, pools, disks, items, onSpare, onReplace }: {
       </div>
 
       {p.mount && (
-        <div className="mt-8 grid grid-cols-2 gap-3 md:gap-4 md:grid-cols-3">
-          <Kpi
-            title={t`Used`}
-            sub={t`${disk(p.used + p.free)} total`}
-            side={
-              <Ring pct={pct} color={pct >= 90 ? 'var(--color-orange-300)' : 'var(--color-accent)'} size={58}>
-                <span className="text-sm tabular-nums">{Math.round(pct)}%</span>
-              </Ring>
-            }
-          >
-            <Amount text={diskUsed(p.used)} />
-          </Kpi>
-          <Kpi title={t`Free@space`} sub={full(root?.growth.find((g) => g.days === 30))}>
-            <Amount text={disk(p.free)} />
-          </Kpi>
-          <GrowthKpi root={root} />
+        <div className="mt-8">
+          <CapacityCard title={t`Capacity`} used={p.used} free={p.free} parts={kinds && bySize(each[0])} least={5} linkOf={(id) => (id === 'snaps' ? '' : partLink(id, [p], each, p.id))} />
         </div>
       )}
 
+      <div className="mt-4">{hw}</div>
+
       {p.mount && !root && (
-        <div className="mt-6 flex items-center justify-center gap-3 rounded-xl border border-edge py-16 text-sm text-sub">
+        <div className="card mt-4 flex items-center justify-center gap-3 py-16 text-[13px] text-sub">
           <Spinner /> {t`Calculating space…`}
         </div>
       )}
-      {root && r ? <Analysis root={root} roots={roots} report={r} busy={busy} dir={dir} list={list} go={go} hw={hw} wide={wide} /> : <div className="mt-4">{hw}</div>}
+      {root && r && <Analysis root={root} roots={roots} report={r} busy={busy} dir={dir} list={list} go={go} browse={folderLink(poolFolder(p))} />}
 
       {p.fs === 'btrfs' && !p.system && (
         <div className="mt-4">
@@ -162,7 +151,7 @@ export function PoolPage({ pool: p, pools, disks, items, onSpare, onReplace }: {
 
 const SHOWN = [t`Test speed`, t`Scrub`]
 
-export const Card = ({ title, aside, className, children }: { title: string; aside?: ReactNode; className?: string; children: ReactNode }) => (
+export const Card = ({ title, aside, className, children }: { title: ReactNode; aside?: ReactNode; className?: string; children: ReactNode }) => (
   <section className={cn('card card-pad min-w-0', className)}>
     <h3 className="mb-4 flex items-center justify-between gap-3 text-[13px] font-medium text-sub">
       {title}
@@ -200,30 +189,6 @@ function full(g?: Growth) {
   return t`Full in ${g.left < 60 ? t`${g.left} days` : g.left < 730 ? t`about ${Math.round(g.left / 30)} months` : t`about ${Math.round(g.left / 365)} years`} at the 30-day rate`
 }
 
-function GrowthKpi({ root }: { root?: Root }) {
-  const [days, setDays] = useState('30')
-  const g = root?.growth.find((x) => String(x.days) === days)
-  return (
-    <Kpi
-      title={t`Growth`}
-      className="max-md:col-span-2"
-      aside={
-        root && root.growth.length > 1 && <Segmented size="sm" label={t`Period`} value={days} onChange={setDays} options={root.growth.map((x) => ({ id: String(x.days), name: t`${x.days} days` }))} />
-      }
-      sub={g ? story(g) : t`Calculating…`}
-    >
-      {g ? (
-        <>
-          {g.total > 0 ? '+' : g.total < 0 ? '−' : ''}
-          <Amount text={disk(Math.abs(g.total))} />
-        </>
-      ) : (
-        '—'
-      )}
-    </Kpi>
-  )
-}
-
 /** One sentence saying where the growth is */
 function story(g: Growth) {
   const [a, b] = g.sources
@@ -234,7 +199,7 @@ function story(g: Growth) {
 
 type Report = NonNullable<ReturnType<typeof useSpace>['report']>
 
-/** Space analysis: breakdown, monthly growth, age, then the usage details below */
+/** Space analysis: growth, what can be cleaned up, then what takes the space */
 function Analysis({
   root,
   roots,
@@ -243,8 +208,7 @@ function Analysis({
   dir,
   list,
   go,
-  hw,
-  wide,
+  browse,
 }: {
   root: Root
   roots: Root[]
@@ -253,15 +217,14 @@ function Analysis({
   dir: string | null
   list: List | null
   go: (more?: Record<string, string>) => void
-  hw: ReactNode
-  wide: boolean
+  browse: string
 }) {
-  const [lit, setLit] = useState(-1) // Highlight the ring chart and legend together
   const others = roots.filter((x) => x !== root && inside(x.path, root.path)).map((x) => x.path)
   const mine = (p?: string) => !!p && inside(p, root.path) && !others.some((o) => inside(p, o) || p === o)
   const folders = (r.folders ?? []).filter((x) => mine(x.path))
   const files = (r.files ?? []).filter((x) => mine(x.path))
   const dupes = r.dupes.filter((d) => mine(d.paths[0]))
+  const big = files.reduce((a, x) => a + x.bytes, 0)
   const old = stale(folders, files)
   const groups = root.clean ?? []
   const open = (p: string) => go({ dir: p })
@@ -279,12 +242,6 @@ function Analysis({
     }
   }
 
-  // Breakdown: colors per type, tiny ones merged into Other
-  const counted = useKinds()
-  // with little stored, the main kinds still empty are listed at 0 so the legend keeps its shape; the ring skips them
-  const counts = partsOf(counted?.[root.path], root.kinds, root.used).sort((a, b) => b.n - a.n)
-  const slices = [...withEmpty(counts, 5).map((s) => ({ label: s.label, n: s.n, color: s.hex })), { label: t`Free@space`, n: root.free, color: FREE }]
-  const cap = root.used + root.free
   // Monthly growth: the largest types drawn separately, the rest merged into Other
   const months = monthsOf(root)
   const kinds = topKinds(root, 4)
@@ -295,6 +252,8 @@ function Analysis({
       { label: t`Other`, n: Object.entries(k).reduce((a, [x, n]) => a + (kinds.includes(x) ? 0 : n), 0), color: GREY },
     ],
   }))
+  const [days, setDays] = useState('30')
+  const g = root.growth.find((x) => String(x.days) === days)
   const added = months.reduce((a, [, k]) => a + Object.values(k).reduce((x, n) => x + n, 0), 0)
   // Sizes are shown in GB; under 10 MB both the axis and the total read 0 GB, so treat it as no growth
   const grew = added >= 10 * 2 ** 20
@@ -335,6 +294,7 @@ function Analysis({
   const cleanTotal = cleanable.reduce((a, x) => a + x.n, 0)
 
   const main = () => {
+    if (list === 'files') return <ItemList list={files} total={root.used} onOpen={open} max={MOST} />
     if (list && LISTS[list])
       return (
         <>
@@ -342,7 +302,7 @@ function Analysis({
           {list === 'dupes' ? (
             dupes.map((d) => <DupeRow key={d.paths[0]} {...d} />)
           ) : (
-            <ItemList list={list === 'files' ? files : list === 'old' ? old : (groups.find((g) => g.kind === list)?.items ?? [])} total={root.used} onOpen={open} max={MOST} />
+            <ItemList list={list === 'old' ? old : (groups.find((g) => g.kind === list)?.items ?? [])} total={root.used} onOpen={open} max={MOST} />
           )}
         </>
       )
@@ -351,34 +311,17 @@ function Analysis({
 
   return (
     <>
-      <div className={cn('mt-4 grid gap-4', !wide && 'md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]')}>
-        {/* When the right side is taller, center the ring and legend in the remaining height */}
-        <Card title={t`Space breakdown`} aside={busy && <Spinner />} className="@container flex flex-col">
-          {/* Ring and legend side by side so the card is not much taller than the disk card next to it; the ring goes on top when narrow */}
-          <div className="flex flex-1 flex-col items-center justify-center gap-6 @[22rem]:flex-row @[22rem]:gap-7">
-            <Donut size={148} slices={slices} total={cap} active={lit} onActive={setLit} center={<span className="text-lg font-light tabular-nums">{disk(root.used)}</span>} sub={t`Used`} />
-            <ul className={cn('w-full min-w-0 flex-1 space-y-2', wide && 'max-w-md')}>
-              {slices.map((s, i) => (
-                <li
-                  key={s.label}
-                  onMouseEnter={() => setLit(i)}
-                  onMouseLeave={() => setLit(-1)}
-                  className={cn('flex items-center gap-2.5 text-xs transition-opacity', s.color === FREE && 'border-t border-edge pt-2', lit >= 0 && lit !== i && 'opacity-45')}
-                >
-                  <span className={cn('size-2 shrink-0 rounded-full', s.color === FREE && 'ring-1 ring-dash')} style={{ background: s.color }} />
-                  <span className="min-w-0 flex-1 truncate text-sub">{s.label}</span>
-                  <span className={cn('tabular-nums', !s.n && 'text-sub')}>{!s.n ? '0 GB' : s.n < 1e9 ? bytes(Math.round(s.n)) : disk(s.n)}</span>
-                  <span className="w-9 text-right text-mute tabular-nums">{cap ? Math.round((s.n / cap) * 100) : 0}%</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </Card>
-        {hw}
-      </div>
-
       <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <Card title={t`Added in the last 12 months`} aside={grew && <span className="tabular-nums">{t`${disk(added)} total`}</span>} className="flex flex-col">
+        <Card
+          title={t`Growth`}
+          aside={root.growth.length > 1 && <Segmented size="sm" label={t`Period`} value={days} onChange={setDays} options={root.growth.map((x) => ({ id: String(x.days), name: t`${x.days} days` }))} />}
+          className="flex flex-col"
+        >
+          <div className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px] text-sub">
+            <span className="text-[15px] text-ink tabular-nums">{g ? `${g.total > 0 ? '+' : g.total < 0 ? '−' : ''}${disk(Math.abs(g.total))}` : '—'}</span>
+            <span>{g ? story(g) : t`Calculating…`}</span>
+            <span className="sm:ml-auto">{full(root.growth.find((x) => x.days === 30))}</span>
+          </div>
           {/* The chart fills the remaining height so its bottom lines up with the card on the right */}
           {grew ? (
             <div className="mt-2 min-h-[200px] flex-1">
@@ -388,7 +331,8 @@ function Analysis({
             <p className="py-16 text-center text-sm text-sub">{t`No new files in the past year`}</p>
           )}
           {grew && (
-            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-sub">
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-sub">
+              <span className="order-last tabular-nums sm:ml-auto">{t`Added in the last 12 months: ${disk(added)}`}</span>
               {stacks[0].parts.map((x) => (
                 <span key={x.label} className="flex items-center gap-1.5">
                   <span className="size-2 rounded-full" style={{ background: x.color }} />
@@ -399,7 +343,7 @@ function Analysis({
           )}
         </Card>
         {/* Clicking an item opens one level deeper in the card, like the usage details; clicking a file opens it */}
-        <Card title={t`Suggested cleanup`} aside={cleanTotal > 0 && <span className="tabular-nums">{t`${bytes(cleanTotal)} total`}</span>} className="flex flex-col">
+        <Card title={t`Suggested cleanup`} aside={<span className="tabular-nums">{cleanTotal > 0 ? t`${bytes(cleanTotal)} total` : t`Nothing to clean up`}</span>} className="flex flex-col">
           {/* Height follows the list; one level down the list stays (hidden) to hold the height, so the layout stays still when switching and returning from a file */}
           <div className="relative">
             {peek && (
@@ -420,7 +364,7 @@ function Analysis({
                   <>
                     <span className="min-w-0 flex-1 truncate text-sub">{x.label}</span>
                     {x.n > 0 && x.count != null && <span className="text-xs text-mute tabular-nums">{t`${x.count} items`}</span>}
-                    <span className={cn('w-20 text-right tabular-nums', !x.n && 'text-mute')}>{x.n ? bytes(x.n) : '—'}</span>
+                    <span className={cn('w-20 text-right tabular-nums', !x.n && 'text-mute')}>{x.n ? bytes(x.n) : t`None@cleanup`}</span>
                     {x.act && x.n > 0 ? (
                       cleaning === x.label ? (
                         <span className="flex w-9 shrink-0 justify-end">
@@ -437,7 +381,7 @@ function Analysis({
                         </button>
                       )
                     ) : (
-                      <span className={cn('w-9 shrink-0 text-right text-mute', !((x.list || x.href) && x.n) && 'invisible')}>›</span>
+                      cleanTotal > 0 && <span className={cn('w-9 shrink-0 text-right text-mute', !((x.list || x.href) && x.n) && 'invisible')}>›</span>
                     )}
                   </>
                 )
@@ -463,23 +407,39 @@ function Analysis({
         </Card>
       </div>
 
-      <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <Card title={t`Usage details`} className={cn(!files.length && 'md:col-span-2')}>
-          {main()}
-        </Card>
-        {files.length > 0 && (
-          <Card title={t`Large files`} aside={<span className="tabular-nums">{t`${files.length} items`}</span>}>
-            <div>
-              <ItemList list={files} total={root.used} onOpen={open} max={MOST} />
-            </div>
-          </Card>
-        )}
-      </div>
+      <section className="card card-pad @container mt-4 min-w-0">
+        <div className="-mt-1 mb-2 flex items-center justify-between gap-4 border-b border-edge">
+          <div role="tablist" aria-label={t`Usage details`} className="flex gap-6">
+            <Tab on={list !== 'files'} onClick={() => go()}>
+              {t`Usage details`}
+            </Tab>
+            {files.length > 0 && (
+              <Tab on={list === 'files'} onClick={() => go({ list: 'files' })}>
+                {t`Large files`} <span className="font-normal text-sub tabular-nums">{files.length}</span>
+              </Tab>
+            )}
+          </div>
+          <span className="flex items-center gap-3">
+            {busy && <Spinner />}
+            <a href={browse} className="text-xs whitespace-nowrap text-sub transition-colors hover:text-ink">
+              {t`Browse all`} ›
+            </a>
+          </span>
+        </div>
+        {list === 'files' && <p className="py-1.5 text-xs text-sub tabular-nums">{t`${files.length} files, ${disk(big)} in total, ${share(big, root.used)} of used space`}</p>}
+        {main()}
+      </section>
     </>
   )
 }
 
-const FREE = 'var(--color-free)'
+function Tab({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" role="tab" aria-selected={on} onClick={onClick} className={cn('-mb-px h-10 border-b-2 text-[13px] font-medium whitespace-nowrap transition-colors', on ? 'border-accent text-ink' : 'border-transparent text-sub hover:text-ink')}>
+      {children}
+    </button>
+  )
+}
 
 // Container build cache and system logs are not individual files, so clean them directly, then recount
 async function cleanBuilds(spin: () => void) {
@@ -520,8 +480,6 @@ async function cleanLogs(spin: () => void) {
   spin()
   if ((await attempt(request('/api/v1/system/logs-clean', 'POST', {}), t`Cleanup complete`)) !== null) void rescan()
 }
-// With more disks than this, the disk card takes a full row
-const WIDE = 8
 /** The last 12 months, oldest first, including months with no growth */
 function monthsOf(root: Root): [string, Record<string, number>][] {
   const out: [string, Record<string, number>][] = []
@@ -545,10 +503,10 @@ function topKinds(root: Root, n: number) {
 
 /* —— Disks and status —— */
 
-const speed = (n?: number) => (n ? `${Math.round(n)} MB/s` : '—')
+const speed = (n?: number) => (n ? `${Math.round(n)} MB/s` : t`Not tested yet`)
 const LINK = 'shrink-0 text-sub transition-colors hover:text-ink'
 
-function HardwareCard({ pool: p, ds, disks, sizes, wide, onSpare, onReplace }: { pool: Pool; ds: Disk[]; disks: Disk[]; sizes: string; wide: boolean; onSpare: () => void; onReplace: () => void }) {
+function HardwareCard({ pool: p, ds, disks, sizes, onSpare, onReplace }: { pool: Pool; ds: Disk[]; disks: Disk[]; sizes: string; onSpare: () => void; onReplace: () => void }) {
   const spare = disks.find((d) => d.id === p.spare)
   const weak = ds.filter((d) => d.smart?.warn)
   const slow = ds.filter(slowSlot)
@@ -571,8 +529,8 @@ function HardwareCard({ pool: p, ds, disks, sizes, wide, onSpare, onReplace }: {
       </span>
     </button>
   ))
-  // With many disks the models do not fit in one row, so use a two-column list with one disk per row
-  const rows = ds.length >= 4
+  // One drive per row on a phone; as many next to each other as fit on a wide screen
+  const n = ds.length + missing
   const scrub = p.info?.scrub
   // While testing speed the read and write cells show dots; when done, scroll here and flash the new numbers
   const doing = useStore(poolBusy)[p.id]
@@ -590,24 +548,14 @@ function HardwareCard({ pool: p, ds, disks, sizes, wide, onSpare, onReplace }: {
     }
     was.current = benching
   }, [benching, p.info?.read])
-  const stats: { k: string; v: ReactNode; sub?: string; mono?: boolean; bad?: boolean; speed?: boolean }[] = [
-    { k: t`Read`, v: benching ? <Knock /> : speed(p.info?.read), mono: true, speed: true },
-    { k: t`Write`, v: benching ? <Knock /> : speed(p.info?.write), mono: true, speed: true },
-    {
-      k: t`Snapshots`,
-      v:
-        p.fs === 'btrfs' && !p.system ? (
-          <button type="button" onClick={() => document.getElementById('pool-snaps')?.scrollIntoView({ behavior: 'smooth' })} className="text-accent hover:underline">
-            {t`View`}
-          </button>
-        ) : (
-          t`Not supported`
-        ),
-    },
+  const stats: { k: string; v: ReactNode; sub?: string; bad?: boolean; todo?: boolean; speed?: boolean }[] = [
+    { k: t`Read`, v: benching ? <Knock /> : speed(p.info?.read), sub: p.info?.read ? undefined : t`Shown after a speed test`, speed: true },
+    { k: t`Write`, v: benching ? <Knock /> : speed(p.info?.write), sub: p.info?.write ? undefined : t`Shown after a speed test`, speed: true },
     {
       k: t`Scrub`,
       v: p.info?.scrubbing ? t`In progress` : !scrub ? t`Never scrubbed` : p.info!.scrubOk ? t`No errors` : t`Errors found`,
       sub: scrub ? mdhm(scrub) : t`Monthly recommended`,
+      todo: !scrub && !p.info?.scrubbing,
       bad: !!scrub && !p.info!.scrubOk && !p.info!.scrubbing,
     },
   ]
@@ -620,8 +568,7 @@ function HardwareCard({ pool: p, ds, disks, sizes, wide, onSpare, onReplace }: {
         </a>
       }
     >
-      {rows ? (
-        <div className={cn('grid gap-2 sm:grid-cols-2', wide && 'lg:grid-cols-4')}>
+      <div className={cn('grid gap-2', n > 1 && 'sm:grid-cols-2', n === 3 && 'lg:grid-cols-3', n > 3 && 'lg:grid-cols-4')}>
           {ds.map((d) => (
             <a
               key={d.id}
@@ -633,36 +580,14 @@ function HardwareCard({ pool: p, ds, disks, sizes, wide, onSpare, onReplace }: {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] text-ink">{modelOf(d)}</span>
                 <span className="block truncate text-xs text-sub">
-                  {d.bay || slotOf(d)} · <span className="font-mono">{disk(d.size)}</span>
+                  {d.bay || slotOf(d)} · {disk(d.size)}
                 </span>
               </span>
-              <span className={cn('shrink-0 font-mono text-xs', isHot(d) ? 'text-orange-300' : 'text-sub')}>{d.temp ? `${d.temp}°C` : '—'}</span>
+              <span className={cn('shrink-0 text-xs tabular-nums', isHot(d) ? 'text-orange-300' : 'text-sub')}>{d.temp ? `${d.temp}°C` : '—'}</span>
             </a>
           ))}
           {gone}
-        </div>
-      ) : (
-        <div style={{ '--n': ds.length + missing } as CSSProperties} className="grid grid-cols-[repeat(var(--n),minmax(0,1fr))] gap-2">
-          {ds.map((d) => (
-            <a
-              key={d.id}
-              href={`#/nas?tab=disks&disk=${d.id}`}
-              title={`${modelOf(d)} · ${[slotOf(d), d.iface].filter(Boolean).join(' · ')}`}
-              className="min-w-0 rounded-lg bg-tint/[0.03] px-3 py-2.5 transition-colors hover:bg-tint/[0.06]"
-            >
-              <span className="flex items-center justify-between gap-2">
-                <DriveShape kind={d.kind} tone={diskTone(d)} id={d.id} className="size-5 text-sub" />
-                <span className={cn('font-mono text-xs', isHot(d) ? 'text-orange-300' : 'text-sub')}>{d.temp ? `${d.temp}°C` : '—'}</span>
-              </span>
-              <span className="mt-2 block truncate text-[13px] text-ink">{modelOf(d)}</span>
-              <span className="block truncate text-xs text-sub">
-                {d.bay || slotOf(d)} · <span className="font-mono">{disk(d.size)}</span>
-              </span>
-            </a>
-          ))}
-          {gone}
-        </div>
-      )}
+      </div>
       {weak.length > 0 && <p className="mt-2.5 text-xs text-orange-300">{weak.map((d) => t`${d.bay} health ${d.smart!.score}`).join(t`, @clause`)}</p>}
       {slow.length > 0 && (
         <p className="mt-2.5 text-xs text-orange-300">
@@ -670,14 +595,14 @@ function HardwareCard({ pool: p, ds, disks, sizes, wide, onSpare, onReplace }: {
           {ds.length > slow.length ? t`, slowing down the whole pool` : ''}
         </p>
       )}
-      <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 text-[13px] sm:grid-cols-3">
+      <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-4 text-[13px] sm:grid-cols-3 lg:grid-cols-5">
         {stats.map((x) => (
           <div key={x.k} ref={x.k === t`Read` ? speedRef : undefined} className={cn('min-w-0', x.speed && '-mx-1.5 rounded-md px-1.5', x.speed && flash && 'animate-[flash_1.6s_ease-out]')}>
             <dt className="text-xs text-sub">{x.k}</dt>
             {/* The note gets its own line so longer text does not push the value out */}
-            <dd className={cn('mt-0.5 truncate', x.mono && 'font-mono text-xs', x.bad ? 'text-red-300' : 'text-ink')}>{x.v}</dd>
+            <dd className={cn('mt-0.5 truncate', 'tabular-nums', x.bad ? 'text-red-300' : x.todo ? 'text-orange-300' : 'text-ink')}>{x.v}</dd>
             {x.sub && (
-              <dd title={x.sub} className="truncate text-[11px] text-mute">
+              <dd title={x.sub} className="mt-0.5 truncate text-xs text-sub">
                 {x.sub}
               </dd>
             )}
@@ -705,16 +630,18 @@ function HardwareCard({ pool: p, ds, disks, sizes, wide, onSpare, onReplace }: {
                 </button>
               )}
             </dd>
+            {!p.array && p.disks.length === 1 && <dd className="mt-0.5 truncate text-xs text-sub">{t`A single drive can't have one`}</dd>}
           </div>
         )}
         {p.mount && (
           <div className="min-w-0">
             <dt className="text-xs text-sub">{t`Mount point`}</dt>
             <dd className="mt-0.5">
-              <button type="button" title={t`Click to copy`} onClick={() => copyText(p.mount, t`Path copied`)} className="text-left font-mono text-xs break-all transition-colors hover:text-accent">
+              <button type="button" title={t`Click to copy`} onClick={() => copyText(p.mount, t`Path copied`)} className="text-left break-all transition-colors hover:text-accent">
                 {p.mount}
               </button>
             </dd>
+            <dd className="mt-0.5 text-xs text-sub">{t`Click to copy`}</dd>
           </div>
         )}
       </dl>

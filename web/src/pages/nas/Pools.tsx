@@ -1,7 +1,7 @@
 import { useEdit } from '../../api/access'
 import { useState, type ReactNode } from 'react'
 import { useSpace } from '../../api/space'
-import { addParts, useKinds, withEmpty, type Part } from '../../api/usage'
+import { addParts, useKinds, type Part } from '../../api/usage'
 import { volumes } from '../../api/live'
 import { loadMounts, NET_KINDS, netMounts, type NetMount } from '../../api/mounts'
 import { poolBusy } from '../../api/pools'
@@ -11,13 +11,13 @@ import { ICON } from '../../components/icons'
 import { Menu, useContextMenu, type MenuItem } from '../../components/overlay'
 import { Badge, Button, Dot } from '../../components/ui'
 import { usePoll } from '../../lib/hooks'
-import { cn } from '../../lib/cn'
 import { t } from '../../lib/i18n'
 import { copyText } from '../../lib/copy'
-import { bytes, disk as size } from '../../lib/format'
+import { disk as size } from '../../lib/format'
 import { navigate } from '../../lib/router'
 import { useStore } from '../../lib/store'
 import { AddMountDialog } from './AddMountDialog'
+import { CapacityCard } from './CapacityCard'
 import { CreatePoolDialog } from './CreatePoolDialog'
 import { mountItems, netStatus, netKind } from './mountUtils'
 import { NetPage } from './NetPage'
@@ -152,59 +152,21 @@ export function Pools({ layout, page }: { layout: Layout; page?: string }) {
 
   return (
     <div className="space-y-8">
-      <section className="card card-pad">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-[13px] text-sub">{t`Local storage`}</h2>
+      <CapacityCard
+        title={t`Local storage`}
+        aside={
           <a href={spaceLink('space')} className="-mr-1 inline-flex items-center gap-0.5 text-[13px] text-sub transition-colors hover:text-ink">
             {t`Details`}
             <Icon d={ICON.chevronRight} size={14} stroke={1.8} />
           </a>
-        </div>
-        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <p className="text-[28px] leading-tight font-light tracking-tight tabular-nums">
-            {size(cap.free)} <span className="text-[15px] font-normal tracking-normal text-sub">{t`free`}</span>
-          </p>
-          <p className="text-[13px] text-sub tabular-nums">{t`${size(cap.used)} used / ${size(cap.total)} total`}</p>
-        </div>
-        {trouble && <p className="mt-1 text-[13px] text-orange-300">{trouble}</p>}
-        <div className="mt-4">
-          <UsageBar thick segs={parts.length ? parts : cap.used ? [{ label: t`Used`, n: cap.used, cls: barTone(cap.used, cap.total) }] : []} cap={cap.total} />
-        </div>
-        {!kinds && cap.used > 0 && (
-          // Keeps the room of the four parts until they are counted, so the page doesn't jump
-          <div aria-hidden="true" className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-[13px]">
-            {[0, 1, 2, 3].map((i) => (
-              <span key={i} className="h-[1.5em] w-28" />
-            ))}
-          </div>
-        )}
-        {parts.length > 0 && (
-          <ul className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-[13px]">
-            {withEmpty(parts, 4).map((x) => {
-              const href = x.id === 'rest' ? spaceLink('space') : partLink(x.id, local, each)
-              const inner = (
-                <>
-                  <span className={cn('size-2 shrink-0 rounded-full', x.cls)} />
-                  <span className="text-sub transition-colors group-hover:text-ink">{x.label}</span>
-                  <span className={cn('tabular-nums', !x.n && 'text-sub')}>{!x.n ? '0 GB' : x.n < 1e9 ? bytes(Math.round(x.n)) : size(x.n)}</span>
-                </>
-              )
-              const row = 'group flex items-center gap-2 whitespace-nowrap'
-              return (
-                <li key={x.id}>
-                  {href ? (
-                    <a href={href} className={row}>
-                      {inner}
-                    </a>
-                  ) : (
-                    <span className={row}>{inner}</span>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </section>
+        }
+        note={trouble}
+        used={cap.used}
+        free={cap.free}
+        parts={kinds && parts}
+        least={4}
+        linkOf={(id) => (id === 'rest' ? spaceLink('space') : partLink(id, local, each))}
+      />
 
       <Group title={t`Local storage pools`} action={edit && { name: t`Add`, run: async () => setCreating(await ready()) }}>
         <Cards rows={local.map(poolRow)} empty={t`No storage pools yet.`} />

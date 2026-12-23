@@ -85,9 +85,9 @@ export function Snapshots({ pools, only }: { pools: Pool[]; only: string }) {
     <div id="pool-snaps" className="space-y-6">
       <section className="card">
         {/* Title, filter and main button on one row; once snapshots are checked, the right side switches to bulk actions */}
-        <div className="flex min-h-[64px] flex-wrap items-center gap-x-3 gap-y-2 border-b border-edge px-5 py-3">
-          <h2 className="text-base font-medium">{t`Snapshots`}</h2>
-          <span className="mr-auto text-sm text-sub">
+        <div className="flex min-h-[64px] flex-wrap items-center gap-x-3 gap-y-2 border-b border-edge px-4 py-3 md:px-5">
+          <h2 className="text-[13px] font-medium text-sub">{t`Snapshots`}</h2>
+          <span className="mr-auto text-[13px] text-sub">
             {picked.length ? t`${picked.length} selected@snapshots` : inPool.length}
             {!picked.length && plan && (
               <span className={cn('ml-3 text-xs', plan.tone)}>

@@ -13,12 +13,13 @@ var kinds = []struct {
 	name string
 	re   *regexp.Regexp
 }{
-	{"vm", regexp.MustCompile(`(?i)\.(qcow2?|vmdk|vdi|vhdx?|img|raw)$`)},
+	{"vm", regexp.MustCompile(`(?i)\.(qcow2?|vmdk|vdi|vhdx?|raw)$`)},
+	{"disc", regexp.MustCompile(`(?i)\.(iso|img|dmg)$`)},
 	{"image", regexp.MustCompile(`(?i)\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?|svg|arw|dng|cr2|nef)$`)},
 	{"video", regexp.MustCompile(`(?i)\.(mp4|mov|mkv|avi|webm|m4v|ts|m2ts|wmv|flv)$`)},
 	{"audio", regexp.MustCompile(`(?i)\.(mp3|flac|m4a|aac|wav|ogg|opus)$`)},
 	{"doc", regexp.MustCompile(`(?i)\.(pdf|docx?|xlsx?|pptx?|key|pages|numbers|md|txt|epub)$`)},
-	{"zip", regexp.MustCompile(`(?i)\.(zip|rar|7z|tar|t?gz|xz|zst|iso|dmg)$`)},
+	{"zip", regexp.MustCompile(`(?i)\.(zip|rar|7z|tar|t?gz|xz|zst)$`)},
 }
 
 // TrashName is the trash folder in each storage.

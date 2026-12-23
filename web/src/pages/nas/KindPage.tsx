@@ -215,7 +215,7 @@ export function KindPage({ layout, kind }: { layout: Layout; kind: Listed }) {
       ),
     },
     ...(kind === 'audio' ? [{ key: 'length', header: t`Length`, width: '72px', align: 'right' as const, show: 'md' as const, cell: (f: Found) => <Length f={f} empty="—" className="text-[13px] text-sub tabular-nums" /> }] : []),
-    ...(kind === 'doc' || kind === 'zip' ? [{ key: 'ext', header: t`Format@file`, width: '72px', show: 'md' as const, cell: (f: Found) => <span className="text-[13px] text-sub">{extOf(f.name)}</span> }] : []),
+    ...(kind === 'doc' || kind === 'zip' || kind === 'disc' ? [{ key: 'ext', header: t`Format@file`, width: '72px', show: 'md' as const, cell: (f: Found) => <span className="text-[13px] text-sub">{extOf(f.name)}</span> }] : []),
     {
       key: 'where',
       header: t`Location@storage`,
@@ -268,7 +268,7 @@ export function KindPage({ layout, kind }: { layout: Layout; kind: Listed }) {
                 />
                 <Chips
                   title={t`Size`}
-                  options={[{ id: 0, name: t`Any size` }, ...(kind === 'video' || kind === 'zip' ? BIG : SMALL).map((n) => ({ id: n, name: t`Over ${bytes(n)}` }))]}
+                  options={[{ id: 0, name: t`Any size` }, ...(kind === 'video' || kind === 'zip' || kind === 'disc' ? BIG : SMALL).map((n) => ({ id: n, name: t`Over ${bytes(n)}` }))]}
                   on={(x) => filter.min === x}
                   onPick={(min) => change({ min })}
                 />

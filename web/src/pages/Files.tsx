@@ -29,8 +29,8 @@ import { appById } from '../lib/apps'
 import { t } from '../lib/i18n'
 import { failed } from '../lib/http'
 
-const KIND_NAME: Record<Kind, string> = { folder: t`Folder`, image: t`Image`, video: t`Video`, audio: t`Audio`, doc: t`Document`, zip: t`Archive`, file: t`Files` }
-const typeOf = (e: Entry) => (!e.dir && /\.(iso|dmg)$/i.test(e.name) ? t`Disk image` : KIND_NAME[kindOf(e)])
+const KIND_NAME: Record<Kind, string> = { folder: t`Folder`, image: t`Image`, video: t`Video`, audio: t`Audio`, doc: t`Document`, zip: t`Archive`, disc: t`Disk image`, file: t`Files` }
+const typeOf = (e: Entry) => KIND_NAME[kindOf(e)]
 type Place = 'mine' | 'storage' | 'shared' | 'recent' | 'starred' | 'trash'
 /** Places whose folders, once opened, keep the place in the sidebar and path */
 const TRAIL: Place[] = ['shared', 'starred', 'recent']

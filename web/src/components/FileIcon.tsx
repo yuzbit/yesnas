@@ -33,6 +33,7 @@ const BY_KIND = {
   video: ['#6a54c9', 'video'],
   audio: ['#c04a7c', 'audio'],
   zip: ['#8a6d1f', 'zip'],
+  disc: ['#5b6472', 'disc'],
   doc: ['#5b6472', 'text'],
   file: ['#5b6472', 'blank'],
   folder: ['', 'blank'],

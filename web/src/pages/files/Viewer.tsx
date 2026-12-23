@@ -302,7 +302,7 @@ export function Previews() {
 
 const modeOf = (e: Entry) => {
   const kind = kindOf(e)
-  return PDF.test(e.name) ? 'pdf' : OFFICE.test(e.name) ? 'office' : CLOSED.test(e.name) || kind === 'zip' ? 'none' : /\.svg$/i.test(e.name) || kind === 'doc' || kind === 'file' ? 'text' : kind
+  return PDF.test(e.name) ? 'pdf' : OFFICE.test(e.name) ? 'office' : CLOSED.test(e.name) || kind === 'zip' || kind === 'disc' ? 'none' : /\.svg$/i.test(e.name) || kind === 'doc' || kind === 'file' ? 'text' : kind
 }
 
 function Body({

@@ -28,18 +28,19 @@ export type Listing = { path: string; entries: Entry[]; write: boolean; free: nu
 /** mine is the user's personal folder ("My files"); empty when there is no storage pool to hold it */
 export type Home = { mine: string; places: Place[]; shared: Entry[]; starred: Entry[]; recent: Entry[]; trash: Entry[] }
 
-export type Kind = 'folder' | 'image' | 'video' | 'audio' | 'doc' | 'zip' | 'file'
+export type Kind = 'folder' | 'image' | 'video' | 'audio' | 'doc' | 'zip' | 'disc' | 'file'
 const KIND_BY_EXT: [RegExp, Kind][] = [
   [/\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?|svg|arw|raw|dng)$/i, 'image'],
   [/\.(mp4|mov|mkv|avi|webm|m4v|ts|m2ts|wmv|flv)$/i, 'video'],
   [/\.(mp3|flac|m4a|aac|wav|ogg|opus)$/i, 'audio'],
   [/\.(pdf|docx?|xlsx?|pptx?|key|pages|numbers|md|txt)$/i, 'doc'],
-  [/\.((zip|rar|7z)(\.001)?|tar|t?gz|t?xz|tbz2?|bz2|t?zst|iso|dmg)$/i, 'zip'],
+  [/\.((zip|rar|7z)(\.001)?|tar|t?gz|t?xz|tbz2?|bz2|t?zst)$/i, 'zip'],
+  [/\.(iso|img|dmg)$/i, 'disc'],
 ]
 /** A small .ts is TypeScript code, not a video */
 export const kindOf = (e: { name: string; dir?: boolean; size?: number }): Kind =>
   e.dir ? 'folder' : /\.ts$/i.test(e.name) && (e.size ?? 0) < 1 << 20 ? 'file' : (KIND_BY_EXT.find(([re]) => re.test(e.name))?.[1] ?? 'file')
-export const KIND_ICON: Record<Kind, string> = { folder: ICON.folder, image: ICON.image, video: ICON.video, audio: ICON.play, doc: ICON.doc, zip: ICON.zip, file: ICON.file }
+export const KIND_ICON: Record<Kind, string> = { folder: ICON.folder, image: ICON.image, video: ICON.video, audio: ICON.play, doc: ICON.doc, zip: ICON.zip, disc: ICON.disc, file: ICON.file }
 
 const API = '/api/v1/files'
 /** Copied or cut, waiting to be pasted */

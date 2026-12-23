@@ -21,13 +21,14 @@ const KINDS = [
   { id: 'audio', label: t`Audio`, hex: '#4f62c4', cls: 'bg-[#4f62c4]' },
   { id: 'doc', label: t`Documents`, hex: '#c9a33a', cls: 'bg-[#c9a33a]' },
   { id: 'zip', label: t`Archives`, hex: '#a0804f', cls: 'bg-[#a0804f]' },
+  { id: 'disc', label: t`Disk images`, hex: '#8fa659', cls: 'bg-[#8fa659]' },
   { id: 'docker', label: t`Apps`, hex: '#3aa9bd', cls: 'bg-[#3aa9bd]' },
   { id: 'vm', label: t`Virtual machines`, hex: '#8b7fd9', cls: 'bg-[#8b7fd9]' },
   { id: 'snaps', label: t`Snapshots`, hex: '#c77fa6', cls: 'bg-[#c77fa6]' },
   { id: 'trash', label: t`Trash`, hex: '#9a7186', cls: 'bg-[#9a7186]' },
 ]
 /** Kinds that have a list of their files; the others are managed on pages of their own */
-const LISTED = ['video', 'image', 'audio', 'doc', 'zip'] as const
+const LISTED = ['video', 'image', 'audio', 'doc', 'zip', 'disc'] as const
 export type Listed = (typeof LISTED)[number]
 export const listed = (id?: string | null): id is Listed => LISTED.some((x) => x === id)
 
@@ -36,7 +37,7 @@ export const kindHex = (kind?: string) => KINDS.find((x) => x.id === kind)?.hex 
 export const kindName = (kind: string) => KINDS.find((x) => x.id === kind)?.label ?? ({ file: t`Other files`, system: t`System and other` } as Record<string, string>)[kind] ?? kind
 
 /** The order empty kinds are added in: the ones people store most first */
-const FILL = ['video', 'image', 'doc', 'docker', 'audio', 'zip', 'vm', 'snaps', 'trash']
+const FILL = ['video', 'image', 'doc', 'docker', 'audio', 'zip', 'disc', 'vm', 'snaps', 'trash']
 
 /** With little stored yet, a legend lists the main kinds that are still empty at 0, after the ones with data and before
  * Other, until it names least kinds (all of them when least is left out), so it keeps its shape and shows what is counted.
