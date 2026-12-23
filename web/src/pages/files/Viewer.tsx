@@ -19,6 +19,7 @@ import { useStore } from '../../lib/store'
 import { canTidy, tidy } from '../../lib/tidy'
 import { toast } from '../../lib/toast'
 import { Audio } from './Audio'
+import { canExtract, extract } from './Extract'
 import { MailFile } from './MailFile'
 import { Player, PlayerPage, PlayerTop } from './Player'
 import { needsStream, StreamVideo } from './Stream'
@@ -346,6 +347,10 @@ function Body({
           <a href={viewUrl(e.path)} target="_blank" rel="noreferrer" className="text-accent">
             {t`Open PDF`}
           </a>
+        ) : canExtract(e) ? (
+          <Button variant="primary" onClick={() => void extract(e)}>
+            {t`Extract`}
+          </Button>
         ) : (
           bad || t`This file can't be previewed here. Download it to open it.`
         )}

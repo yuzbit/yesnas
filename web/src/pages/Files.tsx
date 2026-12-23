@@ -22,6 +22,7 @@ import { useStore } from '../lib/store'
 import { toast } from '../lib/toast'
 import { useLast } from '../lib/hooks'
 import { dropQuery, navigate, useQueryParam } from '../lib/router'
+import { canExtract, extract } from './files/Extract'
 import { Storages } from './files/Storages'
 import { Backups } from './nas/Backups'
 import { appById } from '../lib/apps'
@@ -436,6 +437,7 @@ export function Files() {
           { label: t`Copy`, icon: ICON.copy, onSelect: () => take(sel.has(idOf(e)) ? picked : [e], false) },
           ...((sel.has(idOf(e)) ? stuck : fixed(e)) ? [] : [{ label: t`Move`, icon: ICON.external, onSelect: () => take(sel.has(idOf(e)) ? picked : [e], true) }]),
           { label: t`Download`, icon: ICON.download, onSelect: () => download([e]) },
+          ...(canExtract(e) ? [{ label: t`Extract`, icon: ICON.zip, onSelect: () => void extract(e) }] : []),
           ...(e.dir && !atTop ? [{ label: t`Calculate size`, icon: ICON.disk, safe: true, onSelect: () => void countSize(e) }] : []),
           { label: t`Copy share link`, icon: ICON.link, onSelect: () => void shareLink(e) },
           ...(e.link ? [{ label: t`Stop sharing@link`, icon: ICON.link, onSelect: () => void stopLink({ path: e.path }) }] : []),

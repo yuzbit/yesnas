@@ -34,7 +34,7 @@ const KIND_BY_EXT: [RegExp, Kind][] = [
   [/\.(mp4|mov|mkv|avi|webm|m4v|ts|m2ts|wmv|flv)$/i, 'video'],
   [/\.(mp3|flac|m4a|aac|wav|ogg|opus)$/i, 'audio'],
   [/\.(pdf|docx?|xlsx?|pptx?|key|pages|numbers|md|txt)$/i, 'doc'],
-  [/\.(zip|rar|7z|tar|t?gz|xz|zst|iso|dmg)$/i, 'zip'],
+  [/\.((zip|rar|7z)(\.001)?|tar|t?gz|t?xz|tbz2?|bz2|t?zst|iso|dmg)$/i, 'zip'],
 ]
 /** A small .ts is TypeScript code, not a video */
 export const kindOf = (e: { name: string; dir?: boolean; size?: number }): Kind =>

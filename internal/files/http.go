@@ -240,12 +240,13 @@ func (s *Service) change(w http.ResponseWriter, r *http.Request) {
 		Text, Code string
 		Modified   int64
 		Token      string // the share link to stop
+		Password   string // of an archive
 	}
 	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&b)
 	action := r.PathValue("action")
 	if b.Path != "" && err == nil {
 		b.Path, err = absolute(b.Path)
-	} else if err == nil && slices.Contains([]string{"mkdir", "blank", "rename", "link", "copy", "move", "save", "mail"}, action) {
+	} else if err == nil && slices.Contains([]string{"mkdir", "blank", "rename", "link", "copy", "move", "save", "mail", "extract"}, action) {
 		err = errors.New("Missing path")
 	}
 	for i := range b.Paths {
@@ -282,6 +283,11 @@ func (s *Service) change(w http.ResponseWriter, r *http.Request) {
 				verb = "Moved %d items to %s"
 			}
 			s.rec.Record(events.Info, source, fmt.Sprintf(verb, len(b.Paths), b.Path))
+		}
+	case "extract":
+		out["later"], out["path"], err = s.extract(b.Path, b.Password)
+		if errors.Is(err, errLocked) || errors.Is(err, errWrongKey) { // let the web page ask for it
+			out["locked"], out["wrong"], err = true, errors.Is(err, errWrongKey), nil
 		}
 	case "save":
 		out["modified"], err = saveText(b.Path, b.Text, b.Code, b.Modified)
@@ -480,6 +486,18 @@ func (s *Service) allowed(ctx context.Context, action, path string, paths, ids [
 	if path != "" {
 		if err := s.check(ctx, path, !read); err != nil {
 			return err
+		}
+		if action == "extract" { // a link must not get past the rules
+			for _, p := range []string{path, filepath.Dir(path)} {
+				if real, err := filepath.EvalSymlinks(p); err != nil {
+					return plain(err)
+				} else if err := s.check(ctx, real, p != path); err != nil {
+					return err
+				}
+			}
+			if err := s.check(ctx, filepath.Dir(path), true); err != nil {
+				return err
+			}
 		}
 	}
 	s.mu.Lock()

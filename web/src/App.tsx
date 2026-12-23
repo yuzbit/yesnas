@@ -24,6 +24,7 @@ import { useSelect, useStore } from './lib/store'
 import { Login } from './pages/Login'
 import { LiveStorage } from './components/LiveStorage'
 import { wizard } from './api/setup'
+import { ExtractDialog } from './pages/files/Extract'
 
 const Setup = lazy(() => import('./pages/Setup').then((m) => ({ default: m.Setup })))
 
@@ -120,6 +121,7 @@ function Main() {
           <Previews />
         </Suspense>
       )}
+      <ExtractDialog />
       <Toaster />
       <Tips />
       <RebootScreen />

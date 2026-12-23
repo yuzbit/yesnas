@@ -80,6 +80,9 @@ func (m *Manager) Do(ctx context.Context, action string, r Request) (Result, err
 	if action == "check-update" { // takes a minute or two; don't hold the lock, or network changes could not be confirmed in time
 		return Result{}, sys.Run(ctx, "apt-get", "-q", "update")
 	}
+	if action == "archiver" { // downloads; don't hold the lock
+		return Result{}, archiver(ctx)
+	}
 	if action == "procs" { // runs every 5 seconds; don't hold the lock
 		return Result{Procs: procinfo.List(ctx, true)}, nil
 	}

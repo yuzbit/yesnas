@@ -12,6 +12,7 @@ import (
 
 	"yesnas/internal/app"
 	"yesnas/internal/config"
+	"yesnas/internal/files"
 	"yesnas/internal/search"
 	"yesnas/internal/update"
 	"yesnas/internal/vm"
@@ -48,6 +49,9 @@ func run(ctx context.Context) error {
 	}
 	if len(os.Args) == 4 && os.Args[1] == "pdf" { // reads PDFs during search
 		return search.PDF(os.Stdout, os.Args[2], os.Args[3])
+	}
+	if len(os.Args) > 4 && os.Args[1] == "confined" { // runs the program that extracts archives
+		return files.Confine(os.Args[2], os.Args[3], os.Args[4:])
 	}
 	cfg, err := config.FromEnv()
 	if err != nil {

@@ -108,5 +108,6 @@ dnsutils
 file
 tree
 unzip
+7zip
 bash-completion
 ncdu
