@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { backups, srcLines } from '../api/backups'
 import { loadSnaps, planText, snaps } from '../api/snaps'
 import { disks } from '../api/live'
-import { appOf, leftText, removeTask, took, useTasks } from '../api/tasks'
+import { fileText, appOf, leftText, removeTask, took, useTasks } from '../api/tasks'
 import type { Task } from '../api/types'
 import { cancelUpload, resumeUpload, uploading } from '../api/upload'
 import { appHref, webApps } from '../api/webapps'
@@ -113,7 +113,7 @@ export function Tasks() {
                   <Tidy text={t.error} /> ·{' '}
                 </span>
               )}
-              <Tidy text={t.detail} />
+              <Tidy text={[fileText(t), t.detail].filter(Boolean).join(' · ')} />
             </div>
           </div>
         </div>
@@ -317,6 +317,11 @@ function Going({ task: t }: { task: Task }) {
       <TaskBar task={t} thin={false} />
       <div className="mt-3 flex justify-between gap-4 text-xs text-sub tabular-nums">
         <span className="min-w-0 break-words">
+          {fileText(t) && (
+            <span className="mb-1 block text-ink" title={t.file}>
+              {fileText(t)}
+            </span>
+          )}
           <Tidy text={t.detail} />
         </span>
         <span className="shrink-0">{leftText(t)}</span>

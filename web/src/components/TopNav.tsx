@@ -6,7 +6,7 @@ import { home } from '../api/files'
 import { host, tasks } from '../api/live'
 import type { Task } from '../api/types'
 import { uploading } from '../api/upload'
-import { aboutText, fliesIn, isRunning, useRunning, useTasks } from '../api/tasks'
+import { fileText, aboutText, fliesIn, isRunning, useRunning, useTasks } from '../api/tasks'
 import { appById, type AppId } from '../lib/apps'
 import { cn } from '../lib/cn'
 import { confirm } from '../lib/confirm'
@@ -428,7 +428,7 @@ function TaskRows() {
     return (
       <Fragment key={task.id}>
       {i > 0 && <Rule />}
-      <div className="flex gap-3 px-4 py-3" title={[TASK_FROM[task.source], task.name].filter(Boolean).join(' · ')}>
+      <div className="flex gap-3 px-4 py-3" title={[TASK_FROM[task.source], task.name, isRunning(task) && task.file].filter(Boolean).join(' · ')}>
         <Icon d={task.ref === 'faces' ? ICON.user : (TASK_ICON[task.source] ?? ICON.gear)} size={19} stroke={1.5} className="mt-1.5 shrink-0 text-sub" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -438,6 +438,7 @@ function TaskRows() {
                 <span className="line-clamp-1 text-[13px] wrap-anywhere">{task.name}</span>
                 <span className="shrink-0 font-mono text-xs text-sub tabular-nums">{pctText(task)}</span>
               </div>
+              {fileText(task) && <div className="line-clamp-1 text-[11px] wrap-anywhere text-sub tabular-nums">{fileText(task)}</div>}
               <div className="flex justify-between gap-3 text-[11px] text-mute tabular-nums">
                 <span className="truncate">
                   <Tidy text={[pausedText(task, up), task.detail].filter(Boolean).join(' · ')} />

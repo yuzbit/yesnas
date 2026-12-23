@@ -1,6 +1,6 @@
 import { Tidy } from '../../api/place'
 import { uploading } from '../../api/upload'
-import { appOf, isRunning, leftText, took, useTasks } from '../../api/tasks'
+import { fileText, appOf, isRunning, leftText, took, useTasks } from '../../api/tasks'
 import type { Task } from '../../api/types'
 import { Icon } from '../../components/Icon'
 import { pctText, TaskBar } from '../../components/TaskBar'
@@ -47,7 +47,7 @@ function Row({ task }: { task: Task }) {
         <div className="truncate text-sm">{task.name}</div>
         {(task.error || task.detail) && (
           <div className={cn('mt-0.5 truncate text-xs', task.error ? 'text-red-300' : 'text-sub')}>
-            <Tidy text={task.error || task.detail} />
+            <Tidy text={task.error || fileText(task) || task.detail} />
           </div>
         )}
       </div>

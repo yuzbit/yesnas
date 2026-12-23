@@ -52,7 +52,10 @@ type Task struct {
 	Del    bool    `json:"del,omitempty"`    // can be deleted while running
 	Off    bool    `json:"off,omitempty"`    // the user clicked pause; waiting for a time does not count
 	When   string  `json:"when,omitempty"`
-	By     string  `json:"by,omitempty"` // who started it on the web page; empty when the background did it itself   // when to run: empty means any time, or night, idle
+	By     string  `json:"by,omitempty"`   // who started it on the web page; empty when the background did it itself   // when to run: empty means any time, or night, idle
+	File   string  `json:"file,omitempty"` // upload of several files: the one being sent now, with its path in the folder
+	Nth    int     `json:"nth,omitempty"`  // which one it is, out of Of
+	Of     int     `json:"of,omitempty"`
 	key    string
 	gate   *Gate
 }
@@ -68,6 +71,8 @@ type Progress struct {
 	Off               bool   // the user clicked pause
 	When              string // when to run
 	By                string // who started it
+	File              string // the file being sent now, number Nth out of Of
+	Nth, Of           int
 }
 
 var (
@@ -285,6 +290,7 @@ func (s *Service) Track(source string, running []Progress, settle func(key strin
 		t := &s.list[i]
 		t.Name, t.Detail, t.Pct, t.Speed, t.Left = p.Name, p.Detail, p.Pct, p.Speed, p.Left
 		t.Off, t.When = p.Off, p.When
+		t.File, t.Nth, t.Of = p.File, p.Nth, p.Of
 		t.Paused, t.Wait, t.Folder, t.Ref, t.Error = p.Paused, p.Wait, p.Folder, p.Ref, p.Error
 		if t.Left == 0 {
 			t.Left = estimate(t.Start, p.Pct)
@@ -325,6 +331,7 @@ func (s *Service) finish(t *Task, err error) {
 	t.State, t.End, t.Left, t.Speed = Done, time.Now().UnixMilli(), -1, 0
 	t.Error, t.Paused, t.Wait, t.Folder, t.Ref = "", false, "", false, ""
 	t.Can, t.Del, t.Off, t.When, t.gate = false, false, false, "", nil
+	t.File, t.Nth, t.Of = "", 0, 0
 	if err != nil {
 		t.State, t.Error = Fail, err.Error()
 	}

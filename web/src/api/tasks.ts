@@ -41,6 +41,9 @@ export const leftText = ({ left }: Left) => (left < 0 ? '' : t`${dur(left * 1000
 /** The same next to a number of items left, e.g. about 7h 28m */
 export const aboutText = ({ left }: Left) => (left < 0 ? '' : t`About ${dur(left * 1000)}`)
 
+/** The file an upload is sending now, e.g. 18/22 · IMG_2031.mov; empty for other tasks */
+export const fileText = (task: Task) => (isRunning(task) && task.file ? `${task.nth}/${task.of} · ${task.file.split('/').pop()}` : '')
+
 export const took = (task: Task) => dur(task.end - task.start)
 
 /** Delete one record, or clear all completed and failed ones */

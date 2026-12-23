@@ -64,6 +64,7 @@ type batch struct {
 	By    string            `json:"by,omitempty"` // who uploaded it
 
 	gone  bool
+	now   int // the file data last came in for
 	err   string
 	last  int64 // bytes at the last count
 	speed float64
@@ -283,6 +284,9 @@ func (b *batch) progress(now time.Time, every time.Duration) tasks.Progress {
 		name = fmt.Sprintf("Upload %d files", n)
 	}
 	out := tasks.Progress{Key: b.ID, Ref: b.ID, By: b.By, Folder: pick, Name: name, Detail: fmt.Sprintf("Save to %s", b.Dir), Left: -1, Error: b.err}
+	if len(b.Files) > 1 {
+		out.File, out.Nth, out.Of = b.sending()
+	}
 	if total > 0 {
 		out.Pct = float64(got) / float64(total) * 100
 	}
@@ -296,6 +300,28 @@ func (b *batch) progress(now time.Time, every time.Duration) tasks.Progress {
 		}
 	}
 	return out
+}
+
+// sending is the file being sent now, which one it is and out of how many. Between two files it is the next one.
+func (b *batch) sending() (name string, nth, of int) {
+	waits := func(p *piece) bool { return !p.Done && !p.Skip }
+	i := b.now
+	if i >= len(b.Files) || !waits(b.Files[i]) {
+		i = slices.IndexFunc(b.Files, waits)
+	}
+	if i < 0 {
+		return "", 0, 0
+	}
+	done := 0
+	for _, p := range b.Files {
+		if p.Done {
+			done++
+		}
+		if !p.Skip {
+			of++
+		}
+	}
+	return b.Files[i].Name, done + 1, of
 }
 
 // clear deletes the unfinished content and empty folders; files already uploaded are left alone.
@@ -610,6 +636,7 @@ func (u *uploads) put(w http.ResponseWriter, r *http.Request) {
 	gone, done := b.gone, p.Done
 	b.At = time.Now().UnixMilli()
 	if !gone && !done {
+		b.now = i
 		p.Skip = false // chosen again
 	}
 	u.mu.Unlock()
