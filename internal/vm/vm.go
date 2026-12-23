@@ -79,6 +79,8 @@ type VM struct {
 	Serial bool `json:"serial"`
 	// has the standard serial port ttyS0; only systems whose kernel parameters have console=ttyS0 can start. Like Serial, cannot be added when there is a snapshot created at boot
 	UART bool `json:"uart,omitempty"`
+	// has a sound card. Like Serial, cannot be added when there is a snapshot created at boot
+	Sound bool `json:"sound"`
 
 	Import  string `json:"import"`            // file still to import; empty once imported
 	CDFirst bool   `json:"cdFirst"`           // boot from the disc first

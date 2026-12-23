@@ -90,9 +90,15 @@ func (s *Service) args(v VM, tap bool, load string) []string {
 			out = append(out, "-device", "vfio-pci,host="+a+",bus=pcie.0,addr=0x2")
 		}
 	}
+	snd := ""
+	if v.Sound {
+		// nothing plays on the NAS itself; the web page gets it over VNC
+		snd = ",audiodev=snd"
+		out = append(out, "-audiodev", "none,id=snd")
+	}
 	out = append(out,
 		"-device", disk,
-		"-device", "VGA,vgamem_mb=32", "-vnc", "unix:"+s.run(v.ID, "vnc"),
+		"-device", "VGA,vgamem_mb=32", "-vnc", "unix:"+s.run(v.ID, "vnc")+snd,
 		"-device", "qemu-xhci,p2=15,p3=15", "-device", "usb-tablet", "-device", "usb-kbd",
 		"-device", "virtio-rng-pci", "-device", "virtio-balloon-pci,id=balloon,free-page-reporting=on",
 		"-device", card+",netdev=net,mac="+v.MAC+",romfile=",
@@ -140,6 +146,9 @@ func (s *Service) args(v VM, tap bool, load string) []string {
 			"-device", "usb-bot,id=toolsusb", "-device", "scsi-cd,id=tools,bus=toolsusb.0,lun=0,drive=tools")
 	}
 	out = append(out, v.extra(fd)...)
+	if v.Sound {
+		out = append(out, soundCard...)
+	}
 	if load != "" {
 		out = append(out, "-S") // after starting, start loads the snapshot; -loadvm would look for memory in the EFI variables drive
 	}
@@ -167,6 +176,12 @@ func (s *Service) launch(ctx context.Context, v VM, load string) error {
 	if v.Kind == "linux" && (!v.Serial || !v.UART) && !v.live() {
 		v.Serial, v.UART = true, true
 		if err := s.edit(v.ID, func(x *VM) { x.Serial, x.UART = true, true }); err != nil {
+			return err
+		}
+	}
+	if !v.Sound && !v.live() {
+		v.Sound = true
+		if err := s.edit(v.ID, func(x *VM) { x.Sound = true }); err != nil {
 			return err
 		}
 	}

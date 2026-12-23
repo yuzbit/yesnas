@@ -13,6 +13,7 @@ import { attempt, failed, request } from '../../lib/http'
 import { t } from '../../lib/i18n'
 import { saveFile } from '../../lib/save'
 import { toast } from '../../lib/toast'
+import { useSound } from './sound'
 import { CLEAR, consoleOf, isText, LIGHTS } from './actions'
 
 const VmTerm = lazy(() => import('./VmTerm'))
@@ -34,6 +35,8 @@ const COMBOS: { label: () => string; hint: string; keys: [number, string][] }[] 
   { label: () => t`Show desktop`, hint: 'Win+D', keys: [WIN, [0x64, 'KeyD']] },
   { label: () => t`Task Manager`, hint: 'Ctrl+Shift+Esc', keys: [[0xffe3, 'ControlLeft'], [0xffe1, 'ShiftLeft'], [0xff1b, 'Escape']] },
 ]
+const SPEAKER = 'M4 9.5v5h3.5l4.5 4v-13l-4.5 4zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11'
+const MUTED = 'M4 9.5v5h3.5l4.5 4v-13l-4.5 4zM16 9.5l5 5M21 9.5l-5 5'
 const KEYBOARD = 'M3 6h18v12H3zM7 10h.01M10.5 10h.01M14 10h.01M17.5 10h.01M8 14h8'
 
 // A phone's keyboard fires no usable key events, so what it types is read from a
@@ -204,6 +207,7 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
       if (r) setTimeout(() => r.disconnect(), 380)
     }
   }, [vid, again, shown, term])
+  const [sound, setSound] = useSound(vid && vm?.sound && state === 'on' && !term ? vid : '')
   // Offer the tools once Windows is installed and has been up a while, so it is past the first-start setup
   const ask =
     !!vm && vm.kind === 'windows' && !term && state === 'on' && desk && !(vm.tools && vm.toolsV >= 2) && vm.desk && Date.now() > (offered.get(vm.id) ?? 0)
@@ -242,6 +246,12 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
   /** Sending things needs the tools in Windows; the user is asked to install them, never without asking */
   const tools = v.tools && v.toolsV >= 2
   const notYet = () => (toast(t`Available once Windows is at its desktop`), false)
+  const noSound = () =>
+    toast(t`This VM has no sound card yet`, {
+      desc: v.snapshots?.some((s) => s.live)
+        ? t`Delete the snapshots taken while it was running, then shut it down and start it again.`
+        : t`Shut it down and start it again to add one.`,
+    })
   const offer = async () => {
     if (!v.desk) return notYet()
     offered.set(v.id, Infinity)
@@ -380,6 +390,16 @@ export function ConsoleDialog({ vm, onClose }: { vm: Vm | null; onClose: () => v
                     <Icon d={ICON.upload} size={16} stroke={1.7} />
                   </button>
                 )}
+                <button
+                  type="button"
+                  className={cn(tool, !v.sound && 'opacity-35')}
+                  disabled={!on}
+                  aria-label={v.sound && sound ? t`Mute@player` : t`Play sound`}
+                  title={v.sound && sound ? t`Mute@player` : t`Play sound`}
+                  onClick={() => (v.sound ? (setSound(!sound), focus()) : noSound())}
+                >
+                  <Icon d={v.sound && sound ? SPEAKER : MUTED} size={17} stroke={1.6} />
+                </button>
                 <button type="button" className={tool} disabled={!on} aria-label={t`Screenshot`} title={t`Screenshot`} onClick={shot}>
                   <Icon d={ICON.camera} size={16} stroke={1.7} />
                 </button>

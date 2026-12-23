@@ -86,6 +86,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/vms/{id}/usage", s.usage)
 	mux.HandleFunc("GET /api/v1/vms/{id}/screen", s.screen)
 	mux.HandleFunc("GET /api/v1/vms/{id}/console", s.console)
+	mux.HandleFunc("GET /api/v1/vms/{id}/sound", s.sound)
 	mux.HandleFunc("GET /api/v1/vms/{id}/terminal", s.terminal)
 }
 

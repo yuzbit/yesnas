@@ -61,6 +61,8 @@ export type Vm = {
   cdFirst: boolean
   /** The text console is available */
   tty: boolean
+  /** Has a sound card; older VMs get one the next time they start */
+  sound: boolean
   /** Hardware changes need a restart to take effect */
   pending: boolean
 }
