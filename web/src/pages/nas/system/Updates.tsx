@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { host } from '../../../api/live'
 import { shownInPage } from '../../../api/tasks'
-import { checkRelease, installRelease, power, saveSystem, setBeta } from '../../../api/system'
+import { checkRelease, installRelease, power, saveSystem, setAutoUpdate, setBeta } from '../../../api/system'
 import { DialogRow, NavRow, SettingRow, SettingsPanel } from '../../../components/Settings'
 import { Dialog } from '../../../components/overlay'
 import { Badge, Button, DialogActions, Toggle } from '../../../components/ui'
 import { confirm } from '../../../lib/confirm'
 import { ago, bytes } from '../../../lib/format'
+import { toast } from '../../../lib/toast'
 import { useStore } from '../../../lib/store'
 import type { Props } from './utils'
 import { isEn, t } from '../../../lib/i18n'
@@ -151,13 +152,13 @@ export function Updates({ s }: Props) {
           </Button>
         </SettingRow>
         <NavRow
-          title={t`Automatic Ubuntu updates`}
-          desc={u.security ? t`Every day between 6 and 7 AM. Won't restart automatically` : u.auto ? t`Notifies you when updates are available` : undefined}
-          dot={u.auto ? 'ok' : 'mute'}
-          value={u.all ? t`All updates` : u.security ? t`Security patches` : u.auto ? t`Check only` : t`Not enabled`}
+          title={t`Automatic updates`}
+          desc={`YesNAS: ${r.auto ? t`On@update` : t`Off@update`} · Ubuntu: ${u.all ? t`All updates` : u.security ? t`Security patches` : u.auto ? t`Check only` : t`Off@update`}`}
+          dot={u.auto || r.auto ? 'ok' : 'mute'}
+          value={u.auto || r.auto ? t`On@update` : t`Off@update`}
           onClick={() => setAutoOpen(true)}
         />
-        <AutoDialog u={u} open={autoOpen} onClose={() => setAutoOpen(false)} />
+        <AutoDialog u={u} r={r} open={autoOpen} onClose={() => setAutoOpen(false)} />
         {r.can && (
           <SettingRow title={t`Get beta versions`} desc={t`Try new YesNAS features early. They may be less stable`}>
             <Toggle on={r.beta} label={t`Get beta versions`} onChange={(v) => void setBeta(v)} />
@@ -202,34 +203,50 @@ export function Updates({ s }: Props) {
 
 type Upd = Props['s']['updates']
 
-/** Automatic updates: checking, security patches and regular updates, saved together; each needs the one above it */
-function AutoDialog({ u, open, onClose }: { u: Upd; open: boolean; onClose: () => void }) {
+/** Automatic updates of YesNAS, and of Ubuntu: checking, security patches and regular updates, saved together; each needs the one above it */
+function AutoDialog({ u, r, open, onClose }: { u: Upd; r: Props['s']['release']; open: boolean; onClose: () => void }) {
   const [v, setV] = useState({ auto: false, security: false, all: false })
+  const [own, setOwn] = useState(false)
   const [last, setLast] = useState(false)
   if (open !== last) {
     setLast(open)
-    if (open) setV({ auto: u.auto, security: u.security, all: u.all })
+    if (open) {
+      setV({ auto: u.auto, security: u.security, all: u.all })
+      setOwn(r.auto)
+    }
   }
-  const same = v.auto === u.auto && v.security === u.security && v.all === u.all
+  const kept = v.auto === u.auto && v.security === u.security && v.all === u.all
   const save = async () => {
-    if (await saveSystem('auto-update', { check: v.auto, security: v.security, all: v.all }, t`Update settings saved`, { updates: { ...u, ...v } })) onClose()
+    if (own !== r.auto && !(await setAutoUpdate(own))) return
+    if (kept) {
+      toast.ok(t`Update settings saved`)
+      onClose()
+    } else if (await saveSystem('auto-update', { check: v.auto, security: v.security, all: v.all }, t`Update settings saved`, { updates: { ...u, ...v } })) onClose()
   }
   return (
     <Dialog
       open={open}
       onClose={onClose}
       size="sm"
-      title={t`Automatic Ubuntu updates`}
-      desc={t`YesNAS isn't included. When a new version is out, click Update on this page.`}
+      title={t`Automatic updates`}
       footer={
-        <DialogActions onCancel={onClose} disabled={same} onClick={save}>
+        <DialogActions onCancel={onClose} disabled={kept && own === r.auto} onClick={save}>
           {t`Save`}
         </DialogActions>
       }
     >
       <div>
-        <DialogRow label={t`Check for updates automatically`} desc={t`Notifies you when updates are available`}>
-          <Toggle on={v.auto} label={t`Check for updates automatically`} onChange={(auto) => setV({ auto, security: auto && v.security, all: auto && v.all })} />
+        {r.can && (
+          <DialogRow
+            label={t`Install YesNAS updates automatically`}
+            desc={r.keeps ? t`Between 6 and 7 AM. Waits until the next day if a virtual machine or a task is running` : t`Not available while running from memory`}
+            off={!r.keeps}
+          >
+            <Toggle on={own} label={t`Install YesNAS updates automatically`} onChange={setOwn} />
+          </DialogRow>
+        )}
+        <DialogRow label={t`Check for Ubuntu updates automatically`} desc={t`Notifies you when updates are available`}>
+          <Toggle on={v.auto} label={t`Check for Ubuntu updates automatically`} onChange={(auto) => setV({ auto, security: auto && v.security, all: auto && v.all })} />
         </DialogRow>
         <DialogRow label={t`Install security patches automatically`} desc={t`Every day between 6 and 7 AM. Won't restart automatically`} off={!v.auto}>
           <Toggle on={v.security} label={t`Install security patches automatically`} onChange={(security) => setV({ ...v, security, all: security && v.all })} />

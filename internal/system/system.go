@@ -62,6 +62,8 @@ type Service struct {
 	Power string
 	// Unsent is the file for reports that haven't reached the release center yet
 	Unsent string
+	// Busy says why YesNAS should not restart itself now, empty when it can
+	Busy func() string
 
 	mu       sync.Mutex
 	aptKey   [2]int64
@@ -223,7 +225,9 @@ func (s *Service) saveGuard(w http.ResponseWriter, r *http.Request) {
 func (s *Service) Run(ctx context.Context) error {
 	s.reports.File = s.Unsent
 	go s.keepPower(ctx, s.booted())
+	s.loadRelease(ctx) // so the page shows the saved choices right away
 	go s.watchRelease(ctx)
+	go s.autoUpdate(ctx)
 	var hello sync.WaitGroup
 	hello.Go(func() { update.Hello(ctx, s.about) })
 	go s.reports.Run(ctx)

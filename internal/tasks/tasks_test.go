@@ -209,3 +209,19 @@ func TestStartAt(t *testing.T) {
 		t.Error("valid")
 	}
 }
+
+func TestRunning(t *testing.T) {
+	s := start(t, &fake{saved: map[int64]Task{}})
+	if s.Running() {
+		t.Error("no task yet")
+	}
+	end := s.Begin("Files", "Copy", "")
+	if !s.Running() {
+		t.Error("a task is working")
+	}
+	end(nil)
+	s.Track("Downloads", []Progress{{Key: "a", Paused: true}}, func(string, int64) error { return nil })
+	if s.Running() {
+		t.Error("finished and paused tasks don\x27t count")
+	}
+}

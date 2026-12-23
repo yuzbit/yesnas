@@ -199,6 +199,8 @@ export type Release = {
   version: string
   build: number
   beta: boolean
+  /** Installs new versions by itself */
+  auto: boolean
   /** This device can upgrade online; when it can't, why gives the reason (dev build, not run from the system directory) */
   can: boolean
   why: string
@@ -219,6 +221,12 @@ export async function setBeta(on: boolean) {
   const r = await attempt(request<Release>(`${PATH}/release/beta`, 'POST', { on }), on ? t`Beta versions turned on` : t`Beta versions turned off`)
   if (r) setRelease(r)
   else void loadSystem()
+}
+
+export async function setAutoUpdate(on: boolean) {
+  const r = await attempt(request<Release>(`${PATH}/release/auto`, 'POST', { on }))
+  if (r) setRelease(r)
+  return !!r
 }
 
 /** Download and install the new version; on success the service restarts, and the whole page refreshes once the new version responds. Returns false on failure */

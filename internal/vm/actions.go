@@ -19,6 +19,16 @@ import (
 	"yesnas/internal/vmhost"
 )
 
+// Running says whether any VM is being prepared or is on, paused included.
+func (s *Service) Running() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.list, func(v VM) bool {
+		state := s.at(v.ID).with(v).State
+		return state != "stopped" && state != "failed"
+	})
+}
+
 func (s *Service) find(id string) (VM, now, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -226,6 +226,13 @@ func (s *Service) beginReport(source, key, name, detail string) (id int64, step 
 	}, end
 }
 
+// Running says whether any task is working right now; paused ones don't count.
+func (s *Service) Running() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.list, func(t Task) bool { return t.State == Run && !t.Paused })
+}
+
 // Log adds a record for a task that has already ended; at is the time it happened, in milliseconds. Only the most recent "most" entries per key are kept, so scheduled tasks do not push out other records.
 func (s *Service) Log(source, key, name, detail string, at int64, err error, most int) {
 	s.mu.Lock()

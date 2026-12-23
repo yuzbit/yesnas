@@ -263,6 +263,15 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 	}
 	settingsPage := system.New(journal, jobs, device, login, front)
 	settingsPage.Power = filepath.Join(cfg.State, "power.json")
+	settingsPage.Busy = func() string {
+		switch {
+		case machines.Running():
+			return "a virtual machine is running"
+		case jobs.Running():
+			return "a task is running"
+		}
+		return ""
+	}
 	settingsPage.Unsent = filepath.Join(cfg.State, "reports.json")
 	settingsPage.Lang = func(ctx context.Context) string {
 		list, _ := login.Users(ctx)

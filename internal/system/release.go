@@ -3,6 +3,7 @@ package system
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -25,6 +26,7 @@ type Release struct {
 	Version    string  `json:"version"`
 	Build      int64   `json:"build"`
 	Beta       bool    `json:"beta"`
+	Auto       bool    `json:"auto"`       // installs new versions by itself
 	Can        bool    `json:"can"`        // this device can upgrade online
 	Why        string  `json:"why"`        // reason when it cannot
 	Latest     *Latest `json:"latest"`     // when there is a new version
@@ -45,6 +47,7 @@ type Latest struct {
 
 type releasePrefs struct {
 	Beta bool `json:"beta"`
+	Auto bool `json:"auto,omitempty"`
 }
 
 type releases struct {
@@ -65,7 +68,7 @@ func (s *Service) releaseInfo(lang string) Release {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	can, why := update.Updatable()
-	return Release{Version: update.Version, Build: update.Current(), Beta: r.prefs.Beta, Can: can, Why: i18n.T(lang, why),
+	return Release{Version: update.Version, Build: update.Current(), Beta: r.prefs.Beta, Auto: r.prefs.Auto, Can: can, Why: i18n.T(lang, why),
 		Latest: r.latest, CheckedAt: r.checkedAt, Error: r.err, Installing: r.installing, Keeps: update.Keeps()}
 }
 
@@ -164,60 +167,92 @@ func (s *Service) releaseRoutes(mux *http.ServeMux) {
 		_ = s.checkRelease(r.Context()) // the channel changed; check right away for a matching version; failing to connect does not affect saving
 		httpx.JSON(w, s.releaseInfo(i18n.Of(w)))
 	})
+	mux.HandleFunc("POST /api/v1/system/release/auto", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ On bool }
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&in); err != nil {
+			httpx.Fail(w, http.StatusBadRequest, "Invalid request")
+			return
+		}
+		s.loadRelease(r.Context())
+		s.rel.mu.Lock()
+		p := s.rel.prefs
+		s.rel.mu.Unlock()
+		p.Auto = in.On
+		if err := s.web.store.Save(r.Context(), releaseKey, p); err != nil {
+			httpx.Fail(w, http.StatusServiceUnavailable, "The database isn't available right now. Try again later.")
+			return
+		}
+		s.rel.mu.Lock()
+		s.rel.prefs.Auto = in.On
+		s.rel.mu.Unlock()
+		if in.On {
+			s.rec.Record(events.Info, source, "Turned on automatic YesNAS updates")
+		} else {
+			s.rec.Record(events.Info, source, "Turned off automatic YesNAS updates")
+		}
+		httpx.JSON(w, s.releaseInfo(i18n.Of(w)))
+	})
 	mux.HandleFunc("POST /api/v1/system/release/install", s.installRelease)
 }
 
-// installRelease has the root component download and replace the program; on success this program exits and systemd restarts it with the new program.
+type installed struct {
+	Version string `json:"version"`
+	Lasting bool   `json:"lasting"`
+}
+
 func (s *Service) installRelease(w http.ResponseWriter, r *http.Request) {
-	if can, why := update.Updatable(); !can {
-		httpx.Fail(w, http.StatusConflict, why)
-		return
-	}
-	if !storage.HelperReady(r.Context()) {
+	out, err := s.install(context.WithoutCancel(r.Context()))
+	switch {
+	case errors.Is(err, errNoHelper):
 		httpx.Fail(w, http.StatusServiceUnavailable, "The system helper isn't running or needs an update: "+storage.SetupCommand())
-		return
+	case err != nil:
+		httpx.Fail(w, http.StatusConflict, err.Error())
+	default:
+		httpx.JSON(w, out)
+	}
+}
+
+// install has the root component download and replace the program; on success this program exits shortly after and systemd restarts it with the new program.
+func (s *Service) install(ctx context.Context) (out installed, err error) {
+	if can, why := update.Updatable(); !can {
+		return out, errors.New(why)
+	}
+	if !storage.HelperReady(ctx) {
+		return out, errNoHelper
 	}
 	rel := &s.rel
 	rel.mu.Lock()
 	if rel.installing {
 		rel.mu.Unlock()
-		httpx.Fail(w, http.StatusConflict, "Installing updates…")
-		return
+		return out, errors.New("Installing updates…")
 	}
 	signed, latest := rel.signed, rel.latest
 	if signed == nil || latest == nil {
 		rel.mu.Unlock()
-		httpx.Fail(w, http.StatusConflict, "No new version to install. Check for updates first")
-		return
+		return out, errors.New("No new version to install. Check for updates first")
 	}
 	rel.installing = true
 	rel.mu.Unlock()
 
 	body, _ := json.Marshal(signed)
-	ctx := context.WithoutCancel(r.Context())
 	end := s.tasks.Begin(source, "Update YesNAS", "Download "+latest.Version)
-	var out struct {
-		Version string
-		Lasting bool
-	}
-	err := storage.AskHelper(ctx, "update", body, &out)
+	err = storage.AskHelper(ctx, "update", body, &out)
 	end(err)
 	if err != nil {
 		s.rec.Record(events.Error, source, "Couldn't update YesNAS: "+err.Error())
 		rel.mu.Lock()
 		rel.installing = false
 		rel.mu.Unlock()
-		httpx.Fail(w, http.StatusConflict, err.Error())
-		return
+		return out, err
 	}
 	msg := fmt.Sprintf("Updated YesNAS to %s. Restarting", out.Version)
 	if !out.Lasting {
 		msg += ". It runs from memory; after the computer restarts it goes back to the version on the USB stick"
 	}
 	s.rec.Record(events.Info, source, msg)
-	httpx.JSON(w, map[string]any{"version": out.Version, "lasting": out.Lasting})
 	// let the web page receive the result first, then exit normally; systemd starts the new program immediately
 	time.AfterFunc(time.Second, func() { _ = syscall.Kill(os.Getpid(), syscall.SIGTERM) })
+	return out, nil
 }
 
 // LatestRelease is for the top bar: the version that can be updated to (empty when already latest), and whether the update is mandatory.
