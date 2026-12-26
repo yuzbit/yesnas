@@ -1,4 +1,4 @@
-import { change, isUp, loadLeftovers, openWeb, pending, pendingOf, SELF, updating, upgradeContainer, upgradeProject, webPort } from '../../api/docker'
+import { change, checkContainer, checkProject, isUp, loadLeftovers, openWeb, pending, pendingOf, SELF, updating, upgradeContainer, upgradeProject, webPort } from '../../api/docker'
 import { containers, deploys } from '../../api/live'
 import type { Container, Project } from '../../api/types'
 import { ICON } from '../../components/icons'
@@ -57,13 +57,19 @@ export function containerMenu(c: Container, onShell: () => void, onEdit: () => v
   const busy = !!pendingOf(pending.get(), c)
   const own = c.project === SELF
   const port = webPort(c)
+  const upgrade = async () => void ((await upgradeContainer(c)) && navigate(`#/apps?tab=containers&id=${c.id}`))
   return [
     { label: t`Edit settings`, icon: ICON.edit, disabled: busy || own, onSelect: onEdit },
     { label: t`Open Terminal`, icon: ICON.terminal, disabled: c.state !== 'running', onSelect: onShell },
     ...(port && !inSheet ? [{ label: t`Open web UI`, icon: ICON.external, onSelect: () => openWeb(port) }] : []),
     { divider: true },
     { label: t`Restart`, icon: ICON.refresh, disabled: busy || !isUp(c), onSelect: () => run(targetOf(c), 'restart') },
-    { label: t`Update@upgrade`, icon: ICON.download, disabled: busy || own || updating(`container:${c.name}`) || (!!c.project && updating(c.project)), onSelect: async () => void ((await upgradeContainer(c)) && navigate(`#/apps?tab=containers&id=${c.id}`)) },
+    {
+      label: c.newer ? t`Update@upgrade` : t`Check for updates`,
+      icon: c.newer ? ICON.download : ICON.search,
+      disabled: busy || own || updating(`container:${c.name}`) || (!!c.project && updating(c.project)),
+      onSelect: () => void (c.newer ? upgrade() : checkContainer(c, upgrade)),
+    },
     { label: t`Copy container ID`, icon: ICON.copy, onSelect: () => copyText(c.id.slice(0, 12), t`Container ID copied`) },
     { divider: true },
     {
@@ -89,12 +95,18 @@ export function projectMenu(p: Project, onEdit: (name: string) => void): MenuIte
   const d = deploys.get()[p.name]
   const busy = !!pending.get()[p.name] || (!!d && !d.done)
   const up = cs.some(isUp)
+  const newer = cs.some((c) => c.newer)
   return [
     { label: t`Edit Compose file`, icon: ICON.edit, disabled: busy || !!p.reason, onSelect: () => onEdit(p.name) },
     // A partly running project can also start the rest
     ...(up && !cs.every(isUp) ? [{ label: t`Start all services`, icon: ICON.play, disabled: busy, onSelect: () => run(projectTarget(p.name), 'start') }] : []),
     { label: t`Restart all services`, icon: ICON.refresh, disabled: busy || !up, onSelect: () => run(projectTarget(p.name), 'restart') },
-    { label: t`Update@upgrade`, icon: ICON.download, disabled: busy || !!p.reason || updating(p.name), onSelect: () => void upgradeProject(p.name) },
+    {
+      label: newer ? t`Update@upgrade` : t`Check for updates`,
+      icon: newer ? ICON.download : ICON.search,
+      disabled: busy || !!p.reason || updating(p.name),
+      onSelect: () => void (newer ? upgradeProject(p.name) : checkProject(p.name)),
+    },
     { label: t`Copy project path`, icon: ICON.copy, disabled: !p.dir, onSelect: () => copyText(p.dir, t`Path copied`) },
     { divider: true },
     {

@@ -133,6 +133,20 @@ async function once(key: string, run: () => Promise<unknown>) {
 }
 export const upgradeContainer = (c: Container) => once(`container:${c.name}`, async () => ((await latest(`containers/${c.id}`)) ? null : updateContainer(c)))
 export const upgradeProject = (name: string) => once(name, async () => ((await latest(`projects/${id(name)}`)) ? null : deploy(name, '', true)))
+/** Only looks: says whether a newer version is out, and offers to update when it is, or when the registry can't say (images built here, databases without a fixed major version) */
+async function check(key: string, path: string, name: string, update: () => unknown) {
+  let r: { newer: boolean; known: boolean } | null = null
+  await once(key, async () => {
+    r = await request<{ newer: boolean; known: boolean }>(`/api/v1/${path}/newer`, 'POST').catch(() => null)
+  })
+  const got = r as { newer: boolean; known: boolean } | null
+  if (got?.known && !got.newer) return void toast.ok(t`Already the latest version`)
+  const action = { label: t`Update@upgrade`, onClick: () => void update() }
+  if (got?.newer) toast.ok(t`${name} has a new version`, { action })
+  else toast.warn(t`Can't tell if there's a new version`, { desc: t`You can still download the image again and update`, action })
+}
+export const checkContainer = (c: Container, update: () => unknown) => check(`container:${c.name}`, `containers/${c.id}`, c.name, update)
+export const checkProject = (name: string) => check(name, `projects/${id(name)}`, name, () => upgradeProject(name))
 /** The image's version: what it says, else its tag unless that only says latest */
 export function versionOf(c: Container) {
   const tag = /:([^/:@]+)$/.exec(c.image)?.[1] ?? ''
