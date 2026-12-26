@@ -163,22 +163,31 @@ func (s *Service) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		open := !strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") || appCall(r)
 		if !open {
-			got, err := s.session(r)
+			got, err := s.member(r)
 			if err != nil {
 				unavailable(w, err)
 				return
 			}
-			if got.name == "" {
+			shares := got.sharesOnly() && sharesCall(r)
+			if got.name == "" || !shares && !got.web() {
 				httpx.Fail(w, http.StatusUnauthorized, "Sign in first")
 				return
 			}
-			if msg := s.allow(r, got); msg != "" {
+			msg := s.far(r, got)
+			if msg == "" && !shares {
+				msg = s.allow(r, got)
+			}
+			if msg != "" {
 				httpx.Fail(w, http.StatusForbidden, msg)
 				return
 			}
 			// logs written while handling this request carry the operator
 			defer events.Acting(got.name)()
-			r = r.WithContext(scope(r.Context(), got.name, got.role, got.perm))
+			if shares {
+				r = r.WithContext(sharesScope(r.Context(), got.name))
+			} else {
+				r = r.WithContext(scope(r.Context(), got.name, got.role, got.perm))
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -206,6 +215,15 @@ func scope(ctx context.Context, name, role string, perm Perm) context.Context {
 	return context.WithValue(ctx, pathKey{}, data)
 }
 
+// sharesScope is scope for a member without "Files": only the shared folders they can use, with the same read/write access as the share.
+func sharesScope(ctx context.Context, name string) context.Context {
+	data := []Folder{} // never nil: without a list everything would be allowed
+	if SharedDirs != nil {
+		data = append(data, SharedDirs(name)...)
+	}
+	return context.WithValue(context.WithValue(context.WithValue(ctx, nameKey{}, name), pathKey{}, data), sharesKey{}, true)
+}
+
 // who returns the current logged-in username, empty if not logged in.
 func (s *Service) who(r *http.Request) (string, error) {
 	got, err := s.session(r)
@@ -226,8 +244,17 @@ func Visitor(r *http.Request) string { return visitor(r) }
 
 // session returns the current logged-in user and permissions, with an empty name if not logged in. A member who can't use the web page counts as not logged in.
 func (s *Service) session(r *http.Request) (session, error) {
+	got, err := s.member(r)
+	if err != nil || !got.web() {
+		return session{}, err
+	}
+	return got, nil
+}
+
+// member returns the current logged-in user whether or not they can use the web page, with an empty name if not logged in. The mobile app also lets in members who can only use shared folders.
+func (s *Service) member(r *http.Request) (session, error) {
 	got, err := s.lookup(r)
-	if err != nil || time.Now().After(got.expires) || got.role != Admin && !got.perm.Web() {
+	if err != nil || time.Now().After(got.expires) {
 		return session{}, err
 	}
 	return got, nil
@@ -281,7 +308,11 @@ type status struct {
 }
 
 func (s *Service) status(w http.ResponseWriter, r *http.Request) {
-	got, err := s.session(r)
+	who := s.session
+	if r.URL.Query().Has("app") {
+		who = s.member
+	}
+	got, err := who(r)
 	if err != nil {
 		unavailable(w, err)
 		return
@@ -323,6 +354,8 @@ type credentials struct {
 	Code     string `json:"code"`
 	// logging in via a jump from another app: members who can only access shares may log in too
 	OIDC bool `json:"oidc"`
+	// logging in from the mobile app, which lets them open the shared folders
+	App bool `json:"app"`
 }
 
 func read(w http.ResponseWriter, r *http.Request) (c credentials, ok bool) {
@@ -400,7 +433,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	perm := s.Effective(u.id, u.role, u.perm)
-	if u.role != Admin && !perm.Web() && !c.OIDC {
+	if u.role != Admin && !perm.Web() && !c.OIDC && !c.App {
 		httpx.JSON(w, status{Member: true})
 		return
 	}
@@ -739,8 +772,9 @@ func (s *Service) setAvatar(w http.ResponseWriter, r *http.Request) {
 }
 
 type (
-	pathKey struct{}
-	nameKey struct{}
+	pathKey   struct{}
+	nameKey   struct{}
+	sharesKey struct{}
 )
 
 // PlainName says a username can be used directly as a folder name: not empty, ., or .., and without / or a null character
@@ -758,6 +792,12 @@ var SharedDirs func(name string) []Folder
 func Name(ctx context.Context) string {
 	n, _ := ctx.Value(nameKey{}).(string)
 	return n
+}
+
+// SharesOnly says the current user has no "Files" permission and is only here for the shared folders: no personal folder, and nothing that passes files on to others.
+func SharesOnly(ctx context.Context) bool {
+	on, _ := ctx.Value(sharesKey{}).(bool)
+	return on
 }
 
 // IsAdmin says the current caller is an admin or a background task, who can see all files.

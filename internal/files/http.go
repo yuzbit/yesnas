@@ -87,7 +87,10 @@ func (s *Service) Routes(mux *http.ServeMux) {
 				places[i].Name = storage.PoolName(i18n.Lang(r), places[i].Name)
 			}
 		}
-		own := s.ensureMine(ctx, i18n.Lang(r))
+		own := ""
+		if !auth.SharesOnly(ctx) { // they have no personal folder
+			own = s.ensureMine(ctx, i18n.Lang(r))
+		}
 		if folders, all := auth.Folders(ctx); !all {
 			// a whole drive uses the drive's name (Storage pool 1), while folders inside use their own names
 			known := places

@@ -187,3 +187,37 @@ func TestUploadFolder(t *testing.T) {
 		t.Error("folder left after cancel")
 	}
 }
+
+// A backup sends into month folders that may be there already, and the files keep their own dates.
+func TestUploadDated(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "2024-05"), 0o775); err != nil {
+		t.Fatal(err)
+	}
+	u := newUploads(nil, &fakeJobs{}, func(context.Context, string) { t.Error("a file in a folder was recorded as used") })
+	mux := http.NewServeMux()
+	u.routes(mux)
+	taken := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)
+	for _, dated := range []bool{true, false} {
+		name := fmt.Sprintf("2024-05/%v.jpg", dated)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", upBase, strings.NewReader(fmt.Sprintf(
+			`{"dir":%q,"replace":["2024-05"],"dates":%v,"files":[{"name":%q,"size":2,"modified":%d}]}`, dir, dated, name, taken.UnixMilli()))))
+		var o opened
+		if err := json.Unmarshal(w.Body.Bytes(), &o); err != nil || w.Code != 200 {
+			t.Fatal(w.Code, w.Body)
+		}
+		w = httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("PUT", fmt.Sprintf("%s/%s/0?offset=0", upBase, o.ID), strings.NewReader("hi")))
+		if w.Code != 204 {
+			t.Fatal(w.Code, w.Body)
+		}
+		st, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.ModTime().Equal(taken) != dated {
+			t.Errorf("dated %v: %v", dated, st.ModTime())
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -217,8 +218,8 @@ func need(r *http.Request) (area string, level int, ok bool) {
 var areaName = map[string]string{"home": "Overview", "files": "Files", "storage": "Storage", "apps": "Apps", "vm": "Virtual machines", "terminal": "Terminal", "system": "System"}
 
 func (s *Service) allow(r *http.Request, got session) string {
-	if !got.perm.Remote && !inside(r.Context(), visitor(r)) {
-		return "This account can't be used from the internet. Open YesNAS on your local network"
+	if msg := s.far(r, got); msg != "" {
+		return msg
 	}
 	if got.role == Admin {
 		return ""
@@ -242,6 +243,45 @@ func (s *Service) allow(r *http.Request, got session) string {
 	default:
 		return fmt.Sprintf("You have view-only access to %s. Ask an admin for edit access", areaName[area])
 	}
+}
+
+// far is the reason a user may not be here from the internet, empty if they may.
+func (s *Service) far(r *http.Request, got session) string {
+	if !got.perm.Remote && !inside(r.Context(), visitor(r)) {
+		return "This account can't be used from the internet. Open YesNAS on your local network"
+	}
+	return ""
+}
+
+// web says the user can use the web page.
+func (got session) web() bool { return got.name != "" && (got.role == Admin || got.perm.Web()) }
+
+// sharesOnly says the user has no access to "Files", so of the files they can only use the shared folders.
+func (got session) sharesOnly() bool {
+	return got.name != "" && got.role != Admin && got.perm.Apps["files"] == None
+}
+
+// sharesCall says the request is one a member without "Files" may make, for the shared folders: the same things as over SMB, plus finding and favorites.
+// Share links and email are left out: they pass files on to people outside. Where it may reach is checked by path, see sharesScope.
+func sharesCall(r *http.Request) bool {
+	path, ok := strings.CutPrefix(r.URL.Path, "/api/v1/")
+	if !ok {
+		return false
+	}
+	first, rest, _ := strings.Cut(path, "/")
+	read := r.Method == http.MethodGet || r.Method == http.MethodHead
+	switch first {
+	case "files":
+		if read {
+			return rest != "personal"
+		}
+		return r.Method == http.MethodPost && slices.Contains([]string{"mkdir", "rename", "copy", "move", "trash", "restore", "purge", "star"}, rest)
+	case "uploads":
+		return true
+	case "search":
+		return read && rest == ""
+	}
+	return false
 }
 
 // Topics returns which live messages this request may receive.

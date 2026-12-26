@@ -47,6 +47,8 @@ type piece struct {
 	Skip bool `json:"skip,omitempty"`
 	// a file with the same name is replaced instead of a number being added
 	Replace bool `json:"replace,omitempty"`
+	// the file keeps its own date (Modified) instead of getting the time it arrived, as a backup should
+	Dated bool `json:"dated,omitempty"`
 
 	got  atomic.Int64
 	lock sync.Mutex // only one request writes at a time
@@ -363,8 +365,10 @@ type wanted struct {
 	Dirs  []string `json:"dirs"` // empty folders; no file can carry them along
 	// files and folders, by their top name, that replace the same name: a file is overwritten, a folder is merged into
 	Replace []string `json:"replace"`
-	by      string
-	admin   bool
+	// the files keep their own dates, see piece.Dated
+	Dates bool `json:"dates"`
+	by    string
+	admin bool
 }
 
 func (u *uploads) routes(mux *http.ServeMux) {
@@ -474,7 +478,7 @@ func (u *uploads) open(in wanted) (string, []slot, error) {
 		if p.Size < 0 {
 			return "", nil, errors.New("Invalid request")
 		}
-		p.Done = false
+		p.Done, p.Dated = false, in.Dates
 	}
 	for _, d := range in.Dirs {
 		if err := checkPath(d); err != nil {
@@ -676,6 +680,9 @@ func (u *uploads) put(w http.ResponseWriter, r *http.Request) {
 			err = plain(os.MkdirAll(dir, 0o775))
 		}
 		if err == nil {
+			if at := time.UnixMilli(p.Modified); p.Dated && p.Modified > 0 {
+				_ = os.Chtimes(b.part(i), at, at) // not worth failing for on a drive that keeps no dates
+			}
 			to, err = place(b.part(i), dir, name, p.Replace)
 		}
 		if err == nil {
