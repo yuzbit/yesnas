@@ -1,7 +1,9 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ICON } from '../components/icons'
 import { appById, type AppId } from '../lib/apps'
 import { dur } from '../lib/format'
 import { useSelect, useStore } from '../lib/store'
+import { request } from '../lib/http'
 import { toast } from '../lib/toast'
 import { appTasks, orderUpload } from './appUploads'
 import { tasks } from './live'
@@ -49,6 +51,62 @@ export function useTasks() {
   const here = useStore(appTasks)
   const list = useStore(tasks)
   return here.length ? [...here, ...(list ?? [])] : list
+}
+
+type Ended = 'done' | 'fail'
+type Page = { list: Task[]; done: number; fail: number }
+const PAGE = 60
+
+/** Finished or failed tasks, the last ended first, a page at a time: the live list only has the most recent ones */
+export function useEnded(state: Ended, live: Task[]) {
+  const [page, setPage] = useState<Page & { state: Ended }>()
+  const [size, setSize] = useState({ state, n: PAGE })
+  const [busy, setBusy] = useState(false)
+  const n = size.state === state ? size.n : PAGE
+  // changes when a task ends or a record is deleted
+  const ended = live.filter((x) => x.state !== 'run' && x.id > 0)
+  const mark = `${ended.length} ${Math.max(0, ...ended.map((x) => x.end))}`
+
+  const now = useRef('')
+  now.current = `${state} ${n}`
+  const load = useCallback(async () => {
+    const asked = `${state} ${n}`
+    try {
+      const next = await request<Page>(`/api/v1/tasks?state=${state}&limit=${n}`)
+      if (asked === now.current) setPage({ ...next, state })
+    } catch (e) {
+      // the live ones stay on screen
+      if (n > PAGE) toast.error(t`Couldn't load tasks`, { desc: (e as Error).message })
+    }
+    if (asked === now.current) setBusy(false)
+  }, [state, n])
+  useEffect(() => void load(), [load])
+  // Many ending in a short time are read once
+  const seen = useRef(mark)
+  useEffect(() => {
+    if (mark === seen.current) return
+    const wait = setTimeout(() => {
+      seen.current = mark
+      void load()
+    }, 400)
+    return () => clearTimeout(wait)
+  }, [mark, load])
+
+  const count = (s: Ended) => page?.[s] ?? ended.filter((x) => x.state === s).length
+  // until the page arrives, the live ones of this kind
+  const rows = page?.state === state ? page.list : ended.filter((x) => x.state === state).sort((a, b) => b.end - a.end).slice(0, PAGE)
+  return {
+    rows,
+    done: count('done'),
+    fail: count('fail'),
+    left: Math.max(0, count(state) - rows.length),
+    busy,
+    more: () => {
+      setBusy(true)
+      setSize({ state, n: n + PAGE })
+    },
+    reload: load,
+  }
 }
 
 type Left = Pick<Task, 'left'>

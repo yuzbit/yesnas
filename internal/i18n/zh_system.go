@@ -81,6 +81,8 @@ func init() {
 		"Couldn't read pinned commands":                                                         "读不到钉住的命令",
 		"Couldn't export the database":                                                          "导出数据库失败",
 		"This domain can't be verified with a DNS record":                                       "这个域名不能用解析记录验证",
+		"Couldn't read the task records":                                                        "读取任务记录失败",
+		"Couldn't delete the task records":                                                      "删除任务记录失败",
 		"Enter both parts of the key, separated by a comma":                                     "密钥要填两段，中间用英文逗号隔开",
 		"This provider isn't supported":                                                         "不支持这个服务商",
 		"%s isn't among the domains this key manages":                                           "这个密钥管理的域名里没有 %s",

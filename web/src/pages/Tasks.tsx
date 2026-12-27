@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { backups, srcLines } from '../api/backups'
 import { loadSnaps, planText, snaps } from '../api/snaps'
 import { disks } from '../api/live'
-import { fileText, appOf, leftText, removeTask, took, useTasks } from '../api/tasks'
+import { fileText, appOf, leftText, removeTask, took, useEnded, useTasks } from '../api/tasks'
 import type { Task } from '../api/types'
 import { cancelUpload, resumeUpload, uploading } from '../api/upload'
 import { webApps } from '../api/webapps'
@@ -26,7 +26,7 @@ import { useLast, useMinute, usePoll } from '../lib/hooks'
 import { navigate, useHashTab } from '../lib/router'
 import { useStore } from '../lib/store'
 import { Timeline } from './tasks/Timeline'
-import { t } from '../lib/i18n'
+import { locale, t } from '../lib/i18n'
 
 const TABS = ['now', 'plan', 'done', 'fail'] as const
 const STATE: Record<Task['state'], { name: string; tone: 'accent' | 'bad' | 'ok' }> = {
@@ -75,8 +75,10 @@ export function Tasks() {
   const [selId, setSelId] = useState<number | null>(null)
 
   const running = all.filter((t) => t.state === 'run')
-  const failed = all.filter((t) => t.state === 'fail').sort((a, b) => b.end - a.end)
-  const done = all.filter((t) => t.state === 'done').sort((a, b) => b.end - a.end)
+  const ended = useEnded(tab === 'fail' ? 'fail' : 'done', all)
+  // uploads that failed in an embedded app are only known to this page
+  const here = all.filter((t) => t.state === 'fail' && t.id < 0)
+  const remove = (what: number | 'done' | 'fail') => void removeTask(what).then(ended.reload)
   usePoll(loadSnaps, 60_000)
   const pools = useStore(disks)?.pools
   const plans: Plan[] = [
@@ -88,11 +90,12 @@ export function Tasks() {
   ]
     .filter((p) => p.next)
     .sort((a, b) => a.next - b.next)
-  const lists = { now: running, plan: plans, done, fail: failed }
-  const rows = tab === 'plan' ? [] : lists[tab]
+  const count = { now: running.length, plan: plans.length, done: ended.done, fail: ended.fail + here.length }
+  const rows = tab === 'plan' ? [] : tab === 'now' ? running : tab === 'fail' ? [...here, ...ended.rows] : ended.rows
+  const left = tab === 'done' || tab === 'fail' ? ended.left : 0
   const view = VIEW[tab]
   // The drawer updates when the task ends; it closes when the record is deleted, keeping content unchanged during the exit animation
-  const sel = all.find((t) => t.id === selId)
+  const sel = all.find((t) => t.id === selId) ?? ended.rows.find((t) => t.id === selId)
   const shown = useLast(sel)
   const up = useStore(uploading)
   const held = shown && pausedText(shown, up)
@@ -146,7 +149,7 @@ export function Tasks() {
               <TaskDelete task={t} />
             </>
           ) : (
-            <IconButton size="sm" label={removeLabel(t.name)} d={ICON.close} onClick={() => removeTask(t.id)} />
+            <IconButton size="sm" label={removeLabel(t.name)} d={ICON.close} onClick={() => remove(t.id)} />
           )}
         </span>
       ),
@@ -168,11 +171,11 @@ export function Tasks() {
           <dl className="space-y-1.5 text-[13px] text-sub max-md:w-36">
             <div className="flex justify-between">
               <dt>{t`Completed`}</dt>
-              <dd className="tabular-nums">{done.length}</dd>
+              <dd className="tabular-nums">{count.done}</dd>
             </div>
             <div className="flex justify-between">
               <dt>{t`Failed`}</dt>
-              <dd className={failed.length ? 'text-red-300 tabular-nums' : 'tabular-nums'}>{failed.length}</dd>
+              <dd className={count.fail ? 'text-red-300 tabular-nums' : 'tabular-nums'}>{count.fail}</dd>
             </div>
           </dl>
         </div>
@@ -184,10 +187,10 @@ export function Tasks() {
       <section className="card mt-4">
         <div className="flex min-h-[57px] items-center justify-between gap-3 border-b border-edge px-5 py-3 max-md:px-4">
           <div className="-my-1 min-w-0 overflow-x-auto py-1 [scrollbar-width:none]">
-            <Segmented size="sm" label={t`Filter tasks`} value={tab} onChange={setTab} options={TABS.map((id) => ({ id, name: `${VIEW[id].name} ${lists[id].length}` }))} />
+            <Segmented size="sm" label={t`Filter tasks`} value={tab} onChange={setTab} options={TABS.map((id) => ({ id, name: `${VIEW[id].name} ${count[id]}` }))} />
           </div>
           {(tab === 'done' || tab === 'fail') && rows.length > 0 && (
-            <button type="button" onClick={() => removeTask(tab)} className="shrink-0 text-[13px] text-sub hover:text-ink">
+            <button type="button" onClick={() => remove(tab)} className="shrink-0 text-[13px] text-sub hover:text-ink">
               {t`Clear history`}
             </button>
           )}
@@ -198,6 +201,13 @@ export function Tasks() {
           <DataTable columns={columns} rows={rows} rowKey={(t) => String(t.id)} selected={(t) => t.id === selId} onRowClick={(t) => setSelId(t.id)} gap="gap-x-4 lg:gap-x-8" />
         ) : (
           <EmptyState icon={ICON.okCircle} title={view.empty} />
+        )}
+        {left > 0 && (
+          <div className="border-t border-edge px-5 py-3 text-center">
+            <Button size="sm" variant="ghost" loading={ended.busy} onClick={ended.more}>
+              {t`Load more (${left.toLocaleString(locale)} left)`}
+            </Button>
+          </div>
         )}
       </section>
 
@@ -214,7 +224,7 @@ export function Tasks() {
             </span>
           }
         >
-          <Detail task={shown} />
+          <Detail task={shown} onRemove={() => remove(shown.id)} />
         </Sheet>
       )}
     </main>
@@ -342,7 +352,7 @@ function Going({ task: t }: { task: Task }) {
   )
 }
 
-function Detail({ task }: { task: Task }) {
+function Detail({ task, onRemove }: { task: Task; onRemove: () => void }) {
   const edit = useEdit()
   const can = useCan()
   useStore(webApps) // appOf looks there
@@ -388,7 +398,7 @@ function Detail({ task }: { task: Task }) {
               {t`Retry`}
             </Button>
           )}
-          <Button onClick={() => removeTask(task.id)}>{t`Delete record`}</Button>
+          <Button onClick={onRemove}>{t`Delete record`}</Button>
         </div>
       )}
       <div className="px-6 py-2">

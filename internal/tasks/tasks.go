@@ -21,7 +21,8 @@ import (
 
 const (
 	topic = "tasks"
-	keep  = 200 // most records kept
+	keep  = 200  // most records sent live to every page
+	most  = 2000 // most records kept in the database, for looking further back
 )
 
 type State string
@@ -91,7 +92,10 @@ type Recorder interface {
 type Repo interface {
 	Save(ctx context.Context, t Task) error
 	Delete(ctx context.Context, ids []int64) error
-	List(ctx context.Context) ([]Task, error)
+	Clear(ctx context.Context, state State) error
+	Prune(ctx context.Context, n int) error
+	List(ctx context.Context, n int) ([]Task, error)
+	Ended(ctx context.Context, state State, n int) (list []Task, done, failed int, err error)
 }
 
 type Service struct {
@@ -100,7 +104,7 @@ type Service struct {
 	rec  Recorder
 
 	mu     sync.Mutex
-	list   []Task          // newest first
+	list   []Task          // the most recent ones, newest first; older ones are only in the database
 	people map[string]bool // people who sent their own tasks last time; when tasks are cleared an empty one must also be sent
 	load   load
 
@@ -109,14 +113,13 @@ type Service struct {
 
 // New reads the earlier records. One-off operations whose result was not awaited last time are recorded as failed; observable ones wait for Track to reconnect.
 func New(ctx context.Context, repo Repo, p Publisher, r Recorder) (*Service, error) {
-	list, err := repo.List(ctx)
+	list, err := repo.List(ctx, keep)
 	if err != nil {
 		return nil, err
 	}
 	s := &Service{repo: repo, pub: p, rec: r, list: list}
 	for i := range s.list {
 		t := &s.list[i]
-		t.Pct, t.Left = -1, -1
 		if t.State == Run && t.key == "" {
 			t.State, t.Error, t.End = Fail, "YesNAS restarted midway, so it's unclear whether this finished", time.Now().UnixMilli()
 			s.save(*t)
@@ -129,11 +132,25 @@ func New(ctx context.Context, repo Repo, p Publisher, r Recorder) (*Service, err
 func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/tasks/{id}", s.serveSet)
 	mux.HandleFunc("GET /api/v1/tasks/wait", s.serveWait)
+	// finished or failed records, further back than the live list; the page asks for more of them each time
+	mux.HandleFunc("GET /api/v1/tasks", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		n, _ := strconv.Atoi(q.Get("limit"))
+		list, done, failed, err := s.repo.Ended(r.Context(), ended(q.Get("state")), min(max(n, 1), most))
+		if err != nil {
+			slog.Error("read tasks", "err", err)
+			httpx.Fail(w, http.StatusInternalServerError, "Couldn't read the task records")
+			return
+		}
+		httpx.Big(w, r, map[string]any{"list": List(list).Localize(i18n.Lang(r)), "done": done, "fail": failed})
+	})
 	// delete all finished or failed records
 	mux.HandleFunc("DELETE /api/v1/tasks", func(w http.ResponseWriter, r *http.Request) {
-		state := Done
-		if r.URL.Query().Get("state") == string(Fail) {
-			state = Fail
+		state := ended(r.URL.Query().Get("state"))
+		if err := s.repo.Clear(r.Context(), state); err != nil {
+			slog.Error("clear tasks", "err", err)
+			httpx.Fail(w, http.StatusInternalServerError, "Couldn't delete the task records")
+			return
 		}
 		s.remove(func(t Task) bool { return t.State == state })
 		httpx.JSON(w, struct{}{})
@@ -153,9 +170,24 @@ func (s *Service) Routes(mux *http.ServeMux) {
 			httpx.JSON(w, struct{}{})
 			return
 		}
-		s.remove(func(t Task) bool { return t.ID == id && t.State != Run })
+		// one that's only in the database is always an ended one
+		if !s.remove(func(t Task) bool { return t.ID == id && t.State != Run }) {
+			if err := s.repo.Delete(r.Context(), []int64{id}); err != nil {
+				slog.Error("delete task", "err", err)
+				httpx.Fail(w, http.StatusInternalServerError, "Couldn't delete the task records")
+				return
+			}
+		}
 		httpx.JSON(w, struct{}{})
 	})
+}
+
+// ended is the state named in an address: failed, or finished for anything else.
+func ended(v string) State {
+	if v == string(Fail) {
+		return Fail
+	}
+	return Done
 }
 
 // Begin registers a one-off operation; call the returned function when it ends.
@@ -345,11 +377,20 @@ func (s *Service) finish(t *Task, err error) {
 	s.save(*t)
 }
 
-// trim keeps only the most recent records.
+// trim keeps only the most recent records in the live list, and in the database those of a longer time.
 func (s *Service) trim() {
-	if len(s.list) > keep {
-		oldest := s.list[keep-1].ID
-		s.drop(func(t Task) bool { return t.ID < oldest && t.State != Run })
+	if len(s.list) <= keep {
+		return
+	}
+	oldest, before := s.list[keep-1].ID, len(s.list)
+	s.list = slices.DeleteFunc(s.list, func(t Task) bool { return t.ID < oldest && t.State != Run })
+	if len(s.list) == before {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.repo.Prune(ctx, most); err != nil {
+		slog.Error("prune tasks", "err", err)
 	}
 }
 
@@ -417,9 +458,12 @@ func (l List) Localize(lang string) any {
 	return out
 }
 
-func (s *Service) remove(match func(Task) bool) {
+// remove deletes the matching records of the live list; false when there are none.
+func (s *Service) remove(match func(Task) bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	before := len(s.list)
 	s.drop(match)
 	s.publish()
+	return len(s.list) < before
 }

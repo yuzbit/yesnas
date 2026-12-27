@@ -82,6 +82,7 @@ export default {
   Warning: '警告',
   Error: '错误',
   "Couldn't load logs": '日志加载失败',
+  "Couldn't load tasks": '任务加载失败',
   'Mute logs like this?': '屏蔽这类日志？',
   'Logs like "{0}" will no longer be recorded, and existing ones will be deleted. You can unmute them in Muted.': '以后「{0}」这类日志不再记录，已有的也会删掉。可以在「已屏蔽」里恢复。',
   Mute: '屏蔽',

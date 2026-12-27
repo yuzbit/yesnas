@@ -2,7 +2,12 @@ package tasks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -24,7 +29,31 @@ func (f *fake) Delete(_ context.Context, ids []int64) error {
 }
 func (f *fake) Publish(string, any)                  {}
 func (f *fake) Record(_ events.Level, _, msg string) { f.log = append(f.log, msg) }
-func (f *fake) List(context.Context) (out []Task, _ error) {
+func (f *fake) Clear(_ context.Context, state State) error {
+	for id, t := range f.saved {
+		if t.State == state {
+			delete(f.saved, id)
+		}
+	}
+	return nil
+}
+func (f *fake) Prune(context.Context, int) error { return nil }
+func (f *fake) Ended(_ context.Context, state State, n int) (list []Task, done, failed int, _ error) {
+	for _, t := range f.saved {
+		switch t.State {
+		case Done:
+			done++
+		case Fail:
+			failed++
+		}
+		if t.State == state {
+			list = append(list, t)
+		}
+	}
+	slices.SortFunc(list, func(a, b Task) int { return int(b.ID - a.ID) })
+	return list[:min(n, len(list))], done, failed, nil
+}
+func (f *fake) List(context.Context, int) (out []Task, _ error) {
 	for _, t := range f.saved {
 		out = append(out, t)
 	}
@@ -223,5 +252,45 @@ func TestRunning(t *testing.T) {
 	s.Track("Downloads", []Progress{{Key: "a", Paused: true}}, func(string, int64) error { return nil })
 	if s.Running() {
 		t.Error("finished and paused tasks don\x27t count")
+	}
+}
+
+// Records pushed out of the live list can still be read, deleted and cleared.
+func TestOlder(t *testing.T) {
+	f := &fake{saved: map[int64]Task{}}
+	s := start(t, f)
+	end := s.Begin("Files", "First", "")
+	first := s.list[0].ID
+	end(nil)
+	for i := range keep + 10 {
+		s.Begin("Files", fmt.Sprint(i), "")(nil)
+	}
+	s.Begin("Files", "bad", "")(errors.New("no"))
+	if len(s.list) != keep || len(f.saved) != keep+12 {
+		t.Fatalf("live %d, saved %d", len(s.list), len(f.saved))
+	}
+	mux := http.NewServeMux()
+	s.Routes(mux)
+	call := func(method, path string) (out struct {
+		List       []Task
+		Done, Fail int
+	}) {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(method, "/api/v1/tasks"+path, nil))
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil {
+			t.Fatal(method, path, w.Code, w.Body)
+		}
+		return out
+	}
+	if p := call("GET", "?state=done&limit=1000"); len(p.List) != keep+11 || p.Done != keep+11 || p.Fail != 1 || p.List[keep+10].ID != first {
+		t.Fatalf("got %d of %d, %d failed", len(p.List), p.Done, p.Fail)
+	}
+	call("DELETE", fmt.Sprintf("/%d", first))
+	if p := call("GET", "?state=done&limit=60"); len(p.List) != 60 || p.Done != keep+10 {
+		t.Fatalf("after deleting one: %d of %d", len(p.List), p.Done)
+	}
+	call("DELETE", "?state=done")
+	if p := call("GET", "?state=fail"); p.Done != 0 || len(p.List) != 1 || len(s.list) != 1 {
+		t.Fatalf("after clearing: %+v", p)
 	}
 }
