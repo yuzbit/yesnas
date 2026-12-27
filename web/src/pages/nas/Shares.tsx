@@ -5,7 +5,8 @@ import { aclSummary, change, loadUsage, usage, type Share, type ShareUsage, type
 import { DataTable, type Column } from '../../components/DataTable'
 import { Icon } from '../../components/Icon'
 import { ICON } from '../../components/icons'
-import { Menu, Popover } from '../../components/overlay'
+import { Menu, Popover, type MenuItem } from '../../components/overlay'
+import { SearchInput } from '../../components/form'
 import { Button, CardTitle, Dot, EmptyState } from '../../components/ui'
 import { usePoll } from '../../lib/hooks'
 import { cn } from '../../lib/cn'
@@ -100,8 +101,14 @@ function Flow({ u }: { u: ShareUsage }) {
 /** Rows shown at first and added each time; hundreds of shares at once make the page slow */
 const PAGE = 50
 
-export function Shares({ s: all }: { s: Sharing }) {
-  const list: Row[] = [...all.shares, ...all.manual.map(manualRow)]
+/**
+ * The shared folders: a click opens the folder, its settings are in the menu.
+ * open does it, or is undefined when this user can't open it; more is what else Files can do with the folder.
+ */
+export function Shares({ s: all, open, more }: { s: Sharing; open?: (path: string) => (() => void) | undefined; more?: (path: string) => MenuItem[] }) {
+  const every: Row[] = [...all.shares, ...all.manual.map(manualRow)]
+  const [q, setQ] = useState('')
+  const list = every.filter((s) => s.name.toLowerCase().includes(q.trim().toLowerCase()))
   const svc = all.service
   const [editing, setEditing] = useState<Share | 'new' | null>(null)
   const [shown, setShown] = useState(PAGE)
@@ -118,6 +125,8 @@ export function Shares({ s: all }: { s: Sharing }) {
   const online = new Set(list.flatMap((s) => usageOf(s)?.people.map((p) => p.name.toLowerCase() || p.ip[0]) ?? [])).size
 
   const address = (s: Row) => smbAddress(all, s.name)
+  const opens = (s: Row) => (s.path && !s.gone ? open?.(s.path) : undefined)
+  const extra = (s: Row) => (opens(s) ? (more?.(s.path) ?? []) : [])
   const columns: Column<Row>[] = [
     {
       key: 'name',
@@ -210,12 +219,14 @@ export function Shares({ s: all }: { s: Sharing }) {
         <Menu
           label={t`More actions for ${s.name}`}
           items={[
+            ...(opens(s) ? [{ label: t`Open`, icon: ICON.folder, safe: true, onSelect: opens(s)! }] : []),
             ...(s.manual ? [] : [{ label: t`Edit`, icon: ICON.edit, onSelect: () => setEditing(s) }]),
             {
               label: t`Copy address`,
               icon: ICON.copy,
               onSelect: () => copyAddress(s.proto.includes('SMB') ? address(s) : s.proto.includes('WebDAV') ? davAddress(all, s.name) : nfsAddress(all, s.path)),
             },
+            ...(extra(s).length ? [{ divider: true as const }, ...extra(s)] : []),
             ...(s.manual
               ? []
               : [
@@ -247,6 +258,7 @@ export function Shares({ s: all }: { s: Sharing }) {
     <div className="space-y-4">
       <section className="card">
         <CardTitle title={t`Shared folders`} meta={`${t`${list.length} items`}${online ? ` · ${t`${online} online`}` : ''}`}>
+          {every.length > 8 && <SearchInput value={q} onChange={setQ} placeholder={t`Search here`} aria-label={t`Search here`} className="w-full sm:w-56" />}
           {edit && (
             <Button size="sm" icon={ICON.plus} onClick={() => setEditing('new')}>
               {t`New share`}
@@ -258,9 +270,9 @@ export function Shares({ s: all }: { s: Sharing }) {
           rows={list.slice(0, shown)}
           rowKey={(s) => s.id}
           gap="gap-x-5 xl:gap-x-8"
-          onRowClick={(s) => edit && !s.manual && setEditing(s)}
-          rowClassName={(s) => (s.manual ? 'cursor-default!' : '')}
-          empty={<EmptyState icon={ICON.folder} title={t`No shared folders yet`} desc={t`Share folders from a storage pool with family or devices`} />}
+          onRowClick={(s) => (opens(s) ? opens(s)!() : edit && !s.manual && setEditing(s))}
+          rowClassName={(s) => (!opens(s) && (s.manual || !edit) ? 'cursor-default!' : '')}
+          empty={q ? <EmptyState icon={ICON.search} title={t`No results for "${q}"`} desc={t`Try a different search.`} /> : <EmptyState icon={ICON.folder} title={t`No shared folders yet`} desc={t`Share folders from a storage pool with family or devices`} />}
         />
         {list.length > shown && (
           <div className="border-t border-edge px-5 py-3 text-center">

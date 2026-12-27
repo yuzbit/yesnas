@@ -11,7 +11,7 @@ export const APPS: AppDef[] = [
   { id: 'files', name: t`Files`, meta: t`Browse, upload and share`, icon: 'M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', href: '#/files', need: 'files' },
   { id: 'nas', name: t`Storage pools`, meta: t`Space, snapshots, speed`, icon: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01', href: '#/nas', need: 'storage' },
   { id: 'disks', name: t`Drives`, meta: t`Health and temperature`, icon: ICON.disk, href: '#/nas?tab=disks', need: 'storage' },
-  { id: 'shares', name: t`Shared folders`, meta: t`SMB, NFS and permissions`, icon: ICON.share, href: '#/nas?tab=shares', need: 'storage' },
+  { id: 'shares', name: t`Shared folders`, meta: t`SMB, NFS and permissions`, icon: ICON.share, href: '#/files?place=shared', need: 'storage' },
   { id: 'backup', name: t`Backup`, meta: t`Scheduled folder backups`, icon: 'M12 3a9 9 0 1 0 9 9M12 7v5l3 2M16 3h5v5', href: '#/files?place=backup', need: 'storage' },
   { id: 'docker', name: t`Containers`, meta: t`Docker containers and images`, icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5', href: '#/apps', need: 'apps' },
   {

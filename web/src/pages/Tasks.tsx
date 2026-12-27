@@ -1,5 +1,5 @@
 import { Tidy, tidy } from '../api/place'
-import { useEdit } from '../api/access'
+import { hrefNeed, useCan, useEdit } from '../api/access'
 import { orderUpload } from '../api/appUploads'
 import { useState } from 'react'
 import { backups, srcLines } from '../api/backups'
@@ -8,7 +8,7 @@ import { disks } from '../api/live'
 import { fileText, appOf, leftText, removeTask, took, useTasks } from '../api/tasks'
 import type { Task } from '../api/types'
 import { cancelUpload, resumeUpload, uploading } from '../api/upload'
-import { appHref, webApps } from '../api/webapps'
+import { webApps } from '../api/webapps'
 import { DataTable, type Column } from '../components/DataTable'
 import { Segmented } from '../components/form'
 import { Icon } from '../components/Icon'
@@ -286,7 +286,7 @@ const fixed = (task: Task) =>
   task.source === 'Backup'
     ? t`Can't be paused. You can stop it in Backup if needed.`
     : task.source === 'Downloads'
-      ? t`This site doesn't support resuming downloads, so it can't be paused.`
+      ? t`You can pause or delete it in Downloads.`
       : t`Can't be paused. Closing this page won't affect it.`
 
 /** Running task: progress and pause, the same for every task */
@@ -344,8 +344,9 @@ function Going({ task: t }: { task: Task }) {
 
 function Detail({ task }: { task: Task }) {
   const edit = useEdit()
-  const own = useStore(webApps).find((a) => a.id === task.app)
-  const app = own ? { name: own.name, href: appHref(own.id) } : appOf(task)
+  const can = useCan()
+  useStore(webApps) // appOf looks there
+  const app = appOf(task)
   const going = task.state === 'run'
   const items: [React.ReactNode, React.ReactNode][] = going
     ? []
@@ -363,7 +364,7 @@ function Detail({ task }: { task: Task }) {
   items.push([
     t`App`,
     // Until installed, the container does not show it yet
-    /^Install /.test(task.name) && task.state !== 'done' ? (
+    !app.href || !can(hrefNeed(app.href)) || (/^Install /.test(task.name) && task.state !== 'done') ? (
       app.name
     ) : (
       <a href={app.href} className="text-ink hover:underline">

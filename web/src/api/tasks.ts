@@ -1,3 +1,4 @@
+import { ICON } from '../components/icons'
 import { appById, type AppId } from '../lib/apps'
 import { dur } from '../lib/format'
 import { useSelect, useStore } from '../lib/store'
@@ -5,10 +6,27 @@ import { toast } from '../lib/toast'
 import { appTasks, orderUpload } from './appUploads'
 import { tasks } from './live'
 import type { Task } from './types'
+import { appHref, webApps } from './webapps'
 import { t } from '../lib/i18n'
 
-const APP: Record<string, AppId> = { Storage: 'nas', Containers: 'docker', Backup: 'backup', Upload: 'files' }
-export const appOf = (t: Task) => appById(APP[t.source] ?? 'settings')
+const APP: Record<string, AppId> = { Storage: 'nas', Containers: 'docker', Backup: 'backup', Upload: 'files', Files: 'files', 'Virtual machines': 'vm' }
+/** Tasks of the system itself belong to a group in Settings */
+const GROUP: Record<string, { name: string; icon: string; go: string }> = {
+  'Smart recognition': { name: t`Smart recognition`, icon: ICON.wand, go: 'ai' },
+  Security: { name: t`Protection`, icon: ICON.shield, go: 'protect' },
+  System: { name: t`System update`, icon: ICON.refresh, go: 'update' },
+}
+/** Where a task comes from, and the page to manage it on; no address when that app isn't there */
+export function appOf(task: Task): { name: string; icon: string; href?: string } {
+  // Looking for faces is done by the Photos app, and an upload may run inside an embedded app
+  const id = task.app ?? (task.ref === 'faces' ? 'photos' : task.source === 'Downloads' ? 'downloads' : '')
+  const own = webApps.get().find((a) => a.id === id)
+  if (id === 'downloads') return { name: own?.name ?? t`Downloads`, icon: ICON.download, href: own && appHref(id) }
+  if (own) return { name: own.name, icon: task.app ? ICON.upload : ICON.image, href: appHref(id) }
+  const group = GROUP[task.source]
+  if (group) return { name: group.name, icon: group.icon, href: `#/nas?tab=system&go=${group.go}` }
+  return appById(APP[task.source] ?? 'settings')
+}
 
 export const isRunning = (t: Task) => t.state === 'run'
 

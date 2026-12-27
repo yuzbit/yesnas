@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"yesnas/internal/tasks"
@@ -29,7 +30,7 @@ type download struct {
 
 // progress is the download as a running background task; false once it has finished, failed or is only seeding
 func (d download) progress() (tasks.Progress, bool) {
-	p := tasks.Progress{Key: d.ID, Name: d.Name, By: d.Owner, Speed: uint64(max(d.Down, 0)), Left: -1}
+	p := tasks.Progress{Key: d.ID, Name: strings.TrimPrefix(d.Name, "[METADATA]"), By: d.Owner, Speed: uint64(max(d.Down, 0)), Left: -1}
 	switch d.State {
 	case "run":
 	case "meta":

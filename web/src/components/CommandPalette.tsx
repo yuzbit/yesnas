@@ -241,7 +241,7 @@ export function CommandPalette() {
           title: x.name,
           sub: t`Shared folders`,
           icon: ICON.folder,
-          href: x.path && !x.gone ? folder(x.path) : '#/nas?tab=shares',
+          href: x.path && !x.gone ? folder(x.path) : '#/files?place=shared',
         })),
         ...(share?.users ?? []).map((u) => ({ id: `user-${u.id}`, group: t`Sharing and users`, title: u.name, sub: t`Users`, icon: ICON.user, href: '#/nas?tab=users' })),
         ...jobs.map((j) => ({ id: `job-${j.id}`, group: t`Backup`, title: j.name, sub: t`Backup job`, icon: ICON.clock, href: '#/files?place=backup' })),

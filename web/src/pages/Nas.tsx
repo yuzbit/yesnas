@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { useCan } from '../api/access'
 import { CheckupBack } from '../components/CheckupBack'
 import { disks, volumes } from '../api/live'
 import { usePhotos } from '../api/photos'
@@ -10,7 +11,7 @@ import { cn } from '../lib/cn'
 import { t } from '../lib/i18n'
 import { usePhone } from '../lib/device'
 import { disk } from '../lib/format'
-import { navigate, useHashTab, useQueryParam } from '../lib/router'
+import { navigate, replaceHash, useHashTab, useQueryParam } from '../lib/router'
 import { useStore } from '../lib/store'
 import { Disks } from './nas/Disks'
 import { KindPage } from './nas/KindPage'
@@ -41,6 +42,8 @@ export function Nas() {
   const view = useQueryParam('view')
   const [tab, setTab] = useHashTab(TABS, 'pools')
   const storage = STORAGE.includes(tab)
+  /** Shared folders are under Files; only those who may not open Files still find them here */
+  const inFiles = useCan()('files')
   const layout = useStore(disks)
 
   const files = useStore(sharing)
@@ -67,6 +70,11 @@ export function Nas() {
     if (tab === 'engine') {
       // old address: container service has moved to "System"
       setTimeout(() => navigate('#/nas?tab=system&go=engine'), 0)
+      return loading
+    }
+    if (tab === 'shares' && inFiles) {
+      // old address: shared folders are managed under Files
+      setTimeout(() => replaceHash('#/files?place=shared'), 0)
       return loading
     }
     if (tab === 'shares' || tab === 'users') {
@@ -129,8 +137,8 @@ export function Nas() {
               </div>
             )}
           </PhoneCard>
-          <PhoneCard href="#/nas?tab=disks" label={NAMES.disks} value={layout ? layout.disks.length : '—'} sub={warm ? t`Max ${warm}°C` : undefined} />
-          <PhoneCard href="#/nas?tab=shares" label={NAMES.shares} value={files ? files.shares.length + files.manual.length : '—'} />
+          <PhoneCard wide={inFiles} href="#/nas?tab=disks" label={NAMES.disks} value={layout ? layout.disks.length : '—'} sub={warm ? t`Max ${warm}°C` : undefined} />
+          {!inFiles && <PhoneCard href="#/nas?tab=shares" label={NAMES.shares} value={files ? files.shares.length + files.manual.length : '—'} />}
         </nav>
       </main>
     )
@@ -162,7 +170,7 @@ export function Nas() {
             items={[
               { id: 'pools', name: NAMES.pools, count: layout?.pools.length },
               { id: 'disks', name: NAMES.disks, count: layout?.disks.length },
-              { id: 'shares', name: NAMES.shares, count: files && files.shares.length + files.manual.length },
+              ...(inFiles ? [] : [{ id: 'shares' as const, name: NAMES.shares, count: files && files.shares.length + files.manual.length }]),
             ]}
           />
         </div>

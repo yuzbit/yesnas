@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Highlight } from '../components/Highlight'
-import { useCan, useEdit } from '../api/access'
+import { levelOf, PageLevel, useCan, useEdit } from '../api/access'
+import { account } from '../api/auth'
+import { loadSharing, sharing } from '../api/sharing'
 import { DataTable, type Column } from '../components/DataTable'
 import { Checkbox, Field, Input, SearchInput, Select } from '../components/form'
 import { FileThumb } from '../components/FileIcon'
@@ -25,6 +27,8 @@ import { dropQuery, navigate, useQueryParam } from '../lib/router'
 import { canExtract, extract } from './files/Extract'
 import { Storages } from './files/Storages'
 import { Backups } from './nas/Backups'
+import { Setup } from './nas/Setup'
+import { Shares } from './nas/Shares'
 import { appById } from '../lib/apps'
 import { t } from '../lib/i18n'
 import { failed } from '../lib/http'
@@ -111,6 +115,12 @@ export function Files() {
   const toPlace = PLACES.find((p) => p.id === at)?.id ?? 'mine'
   /** Backup tasks are shown here in place of the file list */
   const backup = at === 'backup' && can('storage')
+  /** Those who manage storage get the shared folders with their settings, in place of the plain list */
+  const manage = at === 'shared' && can('storage')
+  const files = useStore(sharing)
+  const me = useStore(account)
+  const storage = can('storage')
+  useEffect(() => void (storage && loadSharing()), [storage, at])
   /** your own personal folder; "My files" opens it */
   const mine = h?.mine ?? ''
   const to = (toPlace === 'mine' && (path || mine)) || ''
@@ -275,7 +285,7 @@ export function Files() {
   // ⌘C copy, ⌘X cut, ⌘V paste, ⌘A select all; ignored while typing, with text selected or a dialog open
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e) => {
-    if (backup || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || document.querySelector('[role=dialog]') || (e.target as HTMLElement).closest?.('input, textarea, select')) return
+    if (backup || manage || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || document.querySelector('[role=dialog]') || (e.target as HTMLElement).closest?.('input, textarea, select')) return
     const k = e.key.toLowerCase()
     if ((k === 'c' || (k === 'x' && !stuck)) && picked.length && place !== 'trash' && !getSelection()?.toString()) take(picked, k === 'x')
     else if (k === 'v' && clip && canWrite) void paste(cwd)
@@ -560,8 +570,8 @@ export function Files() {
 
   return (
     <main className="page pb-24">
-      <PageHead title={phone && backup ? t`Backup` : phone && cwd ? crumbs.at(-1)!.name : t`Files`} meta={h && atTop && !backup ? t`${h.places.length} locations` : undefined}>
-        {backup ? null : phone ? (
+      <PageHead title={phone && backup ? t`Backup` : phone && cwd ? crumbs.at(-1)!.name : t`Files`} meta={h && atTop && !backup && !manage ? t`${h.places.length} locations` : undefined}>
+        {backup || manage ? null : phone ? (
           <>
             {canWrite && (
               <Menu
@@ -606,7 +616,7 @@ export function Files() {
               // inside a storage pool on narrow screens highlight "Storage", not "My files"
               const pool = toPlace === 'mine' && !!to && !inMine && !trail
               const on = !backup && (trail ? p.id === trail : p.id === 'storage' ? toPlace === 'storage' || pool : p.id === toPlace && !(p.id === 'mine' && pool && narrow))
-              const count = p.id === 'trash' || p.id === 'shared' ? (h?.[p.id].length ?? 0) : 0
+              const count = p.id === 'shared' && storage && files ? files.shares.length + files.manual.length : p.id === 'trash' || p.id === 'shared' ? (h?.[p.id].length ?? 0) : 0
               return (
                 <button
                   key={p.id}
@@ -651,10 +661,34 @@ export function Files() {
             <Backups />
           </div>
         )}
+        {manage && (
+          <PageLevel.Provider value={levelOf(me, 'storage')}>
+            <div className="min-w-0 flex-1 space-y-4">
+              {files ? (
+                <>
+                  <Setup command={files.setup} />
+                  <Shares
+                    s={files}
+                    open={(path) => (h?.shared.some((e) => e.path === path) ? () => enter(path, 'shared', path) : undefined)}
+                    more={(path) => {
+                      const e = h?.shared.find((x) => x.path === path)
+                      // opening is there already, and it has a size column of its own
+                      return e ? rowMenu(e).filter((x) => 'label' in x && ![t`Open`, t`Calculate size`].includes(x.label ?? '')) : []
+                    }}
+                  />
+                </>
+              ) : (
+                <div className="flex justify-center py-24 text-sub">
+                  <Spinner />
+                </div>
+              )}
+            </div>
+          </PageLevel.Provider>
+        )}
 
         {/* Main area: supports drag and drop upload */}
         <section
-          hidden={backup}
+          hidden={backup || manage}
           className="md:card relative min-w-0 flex-1 overflow-hidden max-md:-mx-5 lg:min-h-[60vh]"
           onContextMenu={(e) => e.defaultPrevented || (e.target as HTMLElement).closest('input') || show(e, blankMenu)}
           onDragOver={(e) => {

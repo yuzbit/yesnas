@@ -151,7 +151,7 @@ export default {
     '上传中断了，这个网页里没有原来的文件。重新选择同样的文件，会从断的地方接着传。没传完的内容保留 7 天。',
   'Uploading from another tab.': '正在从另一个网页上传。',
   "Can't be paused. You can stop it in Backup if needed.": '不能暂停。需要时可以在「备份」里停止。',
-  "This site doesn't support resuming downloads, so it can't be paused.": '这个网站不支持接着下载，不能暂停。',
+  'You can pause or delete it in Downloads.': '可以在「下载」里暂停或删除。',
   "Can't be paused. Closing this page won't affect it.": '不能暂停，关闭网页不影响。',
   Speed: '速度',
   'Started@time': '开始',

@@ -31,3 +31,11 @@ func TestDownloadProgress(t *testing.T) {
 		t.Error("a removed one is dropped")
 	}
 }
+
+// A magnet is named with a mark in front until its details are there
+func TestMagnetName(t *testing.T) {
+	p, ok := download{Name: "[METADATA]Some files", State: "meta"}.progress()
+	if !ok || p.Name != "Some files" {
+		t.Fatal(ok, p.Name)
+	}
+}

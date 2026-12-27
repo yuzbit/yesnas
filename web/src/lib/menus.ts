@@ -24,7 +24,7 @@ export const MENUS: MenuItem[] = [
   },
   { title: t`Drives`, at: t`Settings@system`, href: nas('disks'), more: `smart disk drive health temperature lifespan speed test format replace bad sectors power-on hours ${MENU_WORDS.Drives}` },
   { title: t`Snapshots`, at: t`Settings@system`, href: nas('snaps'), more: `restore history versions scheduled snapshots recover ${MENU_WORDS.Snapshots}` },
-  { title: t`Shared folders`, at: t`Settings@system`, href: nas('shares'), more: `smb nfs share permissions local network ${MENU_WORDS['Shared folders']}` },
+  { title: t`Shared folders`, at: t`Files`, href: '#/files?place=shared', more: `smb nfs share permissions local network ${MENU_WORDS['Shared folders']}` },
   { title: t`Users`, at: t`Settings@system`, href: nas('users'), more: `groups password account permissions members admin ${MENU_WORDS.Users}` },
   { title: 'Docker', at: t`System`, href: sys('engine'), more: `docker hub ipv6 registry mirror storage location data folder logs prune images default subnet ${MENU_WORDS.Docker}` },
   { title: t`Device name`, at: t`General`, href: sys('general'), more: `hostname device name ${MENU_WORDS['Device name']}` },
