@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -63,9 +64,23 @@ func retryLine(try int) string {
 	return fmt.Sprintf("Download interrupted. Trying again in %d seconds (attempt %d of %d)…", int(pullWaits[try].Seconds()), try+2, len(pullWaits)+1)
 }
 
-// brief: a registry or network failure that usually passes by itself. Not a missing image, no permission, or a rate limit
+// soon matches a registry that is crowded for a moment, such as "toomanyrequests: retry-after: 820.8µs, allowed: 44000/minute";
+// an account's download quota has no such time and takes hours to come back
+var soon = regexp.MustCompile(`retry-after: [0-9.]+(ns|[uµμ]s|ms|s)\b`)
+
+// later: the image couldn't be downloaded now, but likely can be in a while. Not a missing image or no permission
+func later(err error) bool {
+	m := strings.ToLower(err.Error())
+	return brief(err) || slices.ContainsFunc([]string{"toomanyrequests", "rate limit", "no such host", "connection refused", "unreachable", "deadline exceeded"},
+		func(s string) bool { return strings.Contains(m, s) })
+}
+
+// brief: a registry or network failure that usually passes by itself. Not a missing image, no permission, or a used-up download quota
 func brief(err error) bool {
 	m := strings.ToLower(err.Error())
+	if soon.MatchString(m) {
+		return true
+	}
 	if strings.Contains(m, "toomanyrequests") || strings.Contains(m, "rate limit") {
 		return false
 	}
