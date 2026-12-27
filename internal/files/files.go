@@ -890,6 +890,15 @@ func free(dir string) uint64 {
 	return st.Bavail * uint64(st.Bsize)
 }
 
+// total is the capacity of the storage a folder is on; 0 when unknown.
+func total(dir string) uint64 {
+	var st syscall.Statfs_t
+	if dir == "" || syscall.Statfs(dir, &st) != nil {
+		return 0
+	}
+	return st.Blocks * uint64(st.Bsize)
+}
+
 func newID() string { return strings.ToLower(rand.Text()[:12]) }
 
 // plain puts common system errors in plain words.

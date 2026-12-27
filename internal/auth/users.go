@@ -271,6 +271,16 @@ func (s *Store) update(ctx context.Context, u User) error {
 	return err
 }
 
+func (s *Store) fullName(ctx context.Context, id int64) (v string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT full_name FROM users WHERE id = $1`, id).Scan(&v)
+	return v, err
+}
+
+func (s *Store) setProfile(ctx context.Context, id int64, fullName, email string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET full_name = $2, email = $3 WHERE id = $1`, id, fullName, email)
+	return err
+}
+
 func (s *Store) remove(ctx context.Context, id int64) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, id)
 	return err

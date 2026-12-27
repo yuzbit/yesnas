@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/mail"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -300,14 +299,14 @@ func (s *Service) Routes(mux *http.ServeMux) {
 		if err := shares.NameFree(strings.TrimSpace(in.Name), 0); err != nil {
 			return "", err
 		}
-		if err := checkEmail(in.Email); err != nil {
+		if err := auth.CheckEmail(in.Email); err != nil {
 			return "", err
 		}
 		// first confirm the component works, so it does not fail halfway through creating
 		if _, err := helper(ctx, "status", shares.Request{}); err != nil {
 			return "", err
 		}
-		id, err := s.login.CreateUser(ctx, strings.TrimSpace(in.Name), fullName(in.FullName), in.Role, cmp.Or(in.Perm, &auth.Own{}).Clean(), in.Password, strings.TrimSpace(in.Email))
+		id, err := s.login.CreateUser(ctx, strings.TrimSpace(in.Name), auth.CleanFullName(in.FullName), in.Role, cmp.Or(in.Perm, &auth.Own{}).Clean(), in.Password, strings.TrimSpace(in.Email))
 		if err != nil {
 			return "", err
 		}
@@ -345,14 +344,14 @@ func (s *Service) Routes(mux *http.ServeMux) {
 				return "", err
 			}
 		}
-		if err := checkEmail(in.Email); err != nil {
+		if err := auth.CheckEmail(in.Email); err != nil {
 			return "", err
 		}
 		perm := in.Perm
 		if perm == nil {
 			perm = &users[i].Perm
 		}
-		if err := s.login.UpdateUser(ctx, auth.User{ID: userID(r), Name: strings.TrimSpace(in.Name), Role: in.Role, On: in.On, Perm: perm.Clean(), Email: strings.TrimSpace(in.Email), FullName: fullName(in.FullName)}); err != nil {
+		if err := s.login.UpdateUser(ctx, auth.User{ID: userID(r), Name: strings.TrimSpace(in.Name), Role: in.Role, On: in.On, Perm: perm.Clean(), Email: strings.TrimSpace(in.Email), FullName: auth.CleanFullName(in.FullName)}); err != nil {
 			return "", err
 		}
 		d := s.snapshot()
@@ -503,21 +502,4 @@ func (c *cached[T]) get() T {
 		c.v, c.at = c.load(), time.Now()
 	}
 	return c.v
-}
-
-// fullName trims leading and trailing whitespace, at most 32 characters
-func fullName(v string) string {
-	r := []rune(strings.TrimSpace(v))
-	return string(r[:min(len(r), 32)])
-}
-
-func checkEmail(v string) error {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return nil
-	}
-	if a, err := mail.ParseAddress(v); err != nil || a.Address != v {
-		return errors.New("Invalid email address")
-	}
-	return nil
 }

@@ -121,7 +121,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 				places = append(places, f)
 			}
 		}
-		httpx.Big(w, r, map[string]any{"mine": own, "places": places, "shared": s.seen(ctx, s.pick(ctx, shared)), "starred": s.seen(ctx, s.pick(ctx, starred)), "recent": s.seen(ctx, s.pick(ctx, recent)), "trash": s.seen(ctx, s.trash(ctx))})
+		httpx.Big(w, r, map[string]any{"mine": own, "size": total(own), "places": places, "shared": s.seen(ctx, s.pick(ctx, shared)), "starred": s.seen(ctx, s.pick(ctx, starred)), "recent": s.seen(ctx, s.pick(ctx, recent)), "trash": s.seen(ctx, s.trash(ctx))})
 	})
 	mux.HandleFunc("POST "+base+"/{action}", func(w http.ResponseWriter, r *http.Request) {
 		s.change(w, r)

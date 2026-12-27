@@ -196,6 +196,10 @@ func need(r *http.Request) (area string, level int, ok bool) {
 	if first == "search" && len(parts) > 1 && parts[1] == "ai" {
 		return "", 0, false
 	}
+	// which category a document is in is only one person's view of it
+	if first == "search" && (last == "sorted" || last == "read") {
+		return "files", View, true
+	}
 	area = areas[first]
 	switch {
 	case area == "":
@@ -279,7 +283,7 @@ func sharesCall(r *http.Request) bool {
 	case "uploads":
 		return true
 	case "search":
-		return read && rest == ""
+		return read && (rest == "" || rest == "ask")
 	}
 	return false
 }

@@ -146,6 +146,8 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+prefix+"/two-on", s.twoOn)
 	mux.HandleFunc("POST "+prefix+"/two-off", s.twoOff)
 	mux.HandleFunc("POST "+prefix+"/avatar", s.setAvatar)
+	mux.HandleFunc("GET "+prefix+"/profile", s.profile)
+	mux.HandleFunc("POST "+prefix+"/profile", s.profile)
 	mux.HandleFunc("POST "+prefix+"/ui", s.setUI)
 	mux.HandleFunc("POST "+prefix+"/fav", s.setFav)
 	s.ssoRoutes(mux)
@@ -300,11 +302,12 @@ type status struct {
 	// when not logged in: whether the password can be recovered by email
 	Recover bool `json:"recover,omitempty"`
 	// avatar: empty means none; preset:name is a built-in cartoon avatar, data:image/... is an uploaded image (already shrunk)
-	Avatar string   `json:"avatar,omitempty"`
-	UI     *UI      `json:"ui,omitempty"`  // theme and language
-	Fav    []string `json:"fav,omitempty"` // home page shortcuts, the same on every device
-	Admin  bool     `json:"admin,omitempty"`
-	Perm   *Perm    `json:"perm,omitempty"` // actual permissions; the web page shows features accordingly
+	Avatar   string   `json:"avatar,omitempty"`
+	FullName string   `json:"fullName,omitempty"` // only for the mobile app
+	UI       *UI      `json:"ui,omitempty"`       // theme and language
+	Fav      []string `json:"fav,omitempty"`      // home page shortcuts, the same on every device
+	Admin    bool     `json:"admin,omitempty"`
+	Perm     *Perm    `json:"perm,omitempty"` // actual permissions; the web page shows features accordingly
 }
 
 func (s *Service) status(w http.ResponseWriter, r *http.Request) {
@@ -327,6 +330,12 @@ func (s *Service) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if name != "" {
 		_ = s.prefs.Load(r.Context(), avatarKey(name), &out.Avatar)
+		if r.URL.Query().Has("app") {
+			if out.FullName, err = s.store.fullName(r.Context(), got.id); err != nil {
+				unavailable(w, err)
+				return
+			}
+		}
 		// send only what the user chose; if never chosen, the web page uses the browser's choice, not overridden by "follow system"
 		_ = s.prefs.Load(r.Context(), uiKey(name), &out.UI)
 		_ = s.prefs.Load(r.Context(), favKey(name), &out.Fav)
@@ -743,7 +752,8 @@ var presetAvatar = regexp.MustCompile(`^preset:[a-z]{1,16}$`)
 
 // setAvatar changes one's own avatar; the image has already been shrunk to 256 pixels on the web page.
 func (s *Service) setAvatar(w http.ResponseWriter, r *http.Request) {
-	name, err := s.who(r)
+	got, err := s.member(r) // the mobile app also has members who only use shared folders
+	name := got.name
 	if err != nil || name == "" {
 		httpx.Fail(w, http.StatusUnauthorized, "Sign in first")
 		return

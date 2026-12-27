@@ -29,6 +29,8 @@ func TestAllow(t *testing.T) {
 		{"PUT", "/api/v1/webapps", "192.168.1.5:1", viewer, false},
 		{"GET", "/api/v1/search?q=a", "192.168.1.5:1", viewer, true},
 		{"GET", "/api/v1/search/look?q=a", "192.168.1.5:1", viewer, true},
+		{"POST", "/api/v1/search/sorted", "192.168.1.5:1", viewer, true},
+		{"POST", "/api/v1/search/read", "192.168.1.5:1", viewer, true},
 		{"GET", "/api/v1/search/ai", "192.168.1.5:1", viewer, false},
 		{"POST", "/api/v1/search/ai", "192.168.1.5:1", viewer, false},
 		{"POST", "/api/v1/search/ai/models/x", "192.168.1.5:1", viewer, false},

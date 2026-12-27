@@ -82,6 +82,9 @@ type Service struct {
 	seen     map[string]time.Time // when network storage was last fully checked
 	fetched  time.Time            // when a model download last started
 
+	sortMu sync.Mutex
+	papers map[string]sortedAs // by path
+
 	mu     sync.Mutex
 	inst   setupState // install progress of the recognition service
 	ai     prefs
@@ -465,6 +468,10 @@ func readPDF(ctx context.Context, path, dir string) (doc pdfDoc, err error) {
 
 func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base, s.find)
+	mux.HandleFunc("GET "+base+"/ask", s.answer)
+	mux.HandleFunc("GET "+base+"/sorted", s.sorted)
+	mux.HandleFunc("POST "+base+"/sorted", s.sortAs)
+	mux.HandleFunc("POST "+base+"/read", s.readText)
 	mux.HandleFunc("GET "+base+"/look", s.similar)
 	mux.HandleFunc("GET "+base+"/kinds", s.kinds)
 	mux.HandleFunc("GET "+base+"/list", s.listed)
