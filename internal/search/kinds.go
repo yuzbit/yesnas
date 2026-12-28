@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"yesnas/internal/auth"
 	"yesnas/internal/files"
 	"yesnas/internal/httpx"
@@ -28,13 +30,33 @@ type kept struct {
 	size, mtime      int64
 }
 
-// local goes through the recorded files on local storage that the current user can see. kind empty means all kinds.
-func (s *Service) local(ctx context.Context, kind string, each func(kept)) error {
+// other is every kind without a card of its own in the app.
+const other = "other"
+
+// broad is the kind as the app shows it.
+func broad(kind string) string {
+	switch kind {
+	case "image", "video", "audio", "doc", "zip":
+		return kind
+	}
+	return other
+}
+
+// local goes through the recorded files on local storage that the current user can see. kind empty means all kinds, dirs empty all folders.
+func (s *Service) local(ctx context.Context, kind string, dirs []string, each func(kept)) error {
 	places := slices.DeleteFunc(s.places(), func(p files.Place) bool { return p.Kind == "home" })
 	slices.SortFunc(places, func(a, b files.Place) int { return cmp.Compare(len(b.Path), len(a.Path)) })
 	q, args := `SELECT path, size, mtime FROM search WHERE NOT dir`, []any{}
-	if kind != "" {
+	if kind != "" && kind != other {
 		q, args = q+` AND name ~ $1`, []any{files.KindPattern(kind)}
+	}
+	if len(dirs) > 0 {
+		in := make([]string, len(dirs))
+		for i, d := range dirs {
+			in[i] = strings.TrimSuffix(d, "/") + "/"
+		}
+		args = append(args, pq.Array(in))
+		q += ` AND EXISTS (SELECT FROM unnest($` + strconv.Itoa(len(args)) + `::text[]) r WHERE starts_with(path, r))`
 	}
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -59,7 +81,7 @@ func (s *Service) local(ctx context.Context, kind string, each func(kept)) error
 			}
 			seen[dir] = root
 		}
-		if f.root, f.kind = root, files.Kind(filepath.Base(f.path), f.size); root != "" && (kind == "" || kind == f.kind) {
+		if f.root, f.kind = root, files.Kind(filepath.Base(f.path), f.size); root != "" && (kind == "" || kind == f.kind || kind == other && broad(f.kind) == other) {
 			each(f)
 		}
 	}
@@ -67,9 +89,16 @@ func (s *Service) local(ctx context.Context, kind string, each func(kept)) error
 }
 
 // kinds is how much each kind of file takes on each local storage: mount path → kind → amount. Hidden files and backups are not among them.
+// With dir, only what is in those folders counts, all of it together under "all".
 func (s *Service) kinds(w http.ResponseWriter, r *http.Request) {
-	out := map[string]map[string]*Amount{}
-	err := s.local(r.Context(), "", func(f kept) {
+	out, dirs := map[string]map[string]*Amount{}, r.URL.Query()["dir"]
+	if len(dirs) > 0 {
+		out["all"] = map[string]*Amount{}
+	}
+	err := s.local(r.Context(), "", dirs, func(f kept) {
+		if len(dirs) > 0 {
+			f.root, f.kind = "all", broad(f.kind)
+		}
 		m := out[f.root]
 		if m == nil {
 			m = map[string]*Amount{}
@@ -105,20 +134,27 @@ type Format struct {
 	Files int    `json:"files"`
 }
 
-const perPage = 20
+const (
+	perPage  = 20
+	mostPage = 100
+)
 
 // listed is one page of the files of a kind on local storage, with how many match and how much they take.
 func (s *Service) listed(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	kind, roots, exts := q.Get("kind"), q["root"], q["ext"]
-	if files.KindPattern(kind) == "" {
+	if kind != other && files.KindPattern(kind) == "" {
 		httpx.Fail(w, http.StatusBadRequest, "Unknown file type")
 		return
 	}
 	num := func(k string) int64 { n, _ := strconv.ParseInt(q.Get(k), 10, 64); return n }
 	least, since, until := num("min"), num("since"), num("until")
+	per := perPage
+	if n := num("per"); n > 0 {
+		per = int(min(n, mostPage))
+	}
 	formats, match, total := map[string]int{}, []kept{}, int64(0)
-	err := s.local(r.Context(), kind, func(f kept) {
+	err := s.local(r.Context(), kind, q["dir"], func(f kept) {
 		if len(roots) > 0 && !slices.Contains(roots, f.root) {
 			return
 		}
@@ -149,9 +185,9 @@ func (s *Service) listed(w http.ResponseWriter, r *http.Request) {
 		}
 		return cmp.Or(n*turn, cmp.Compare(a.path, b.path))
 	})
-	from := min(max(int(num("page")), 0)*perPage, len(match))
+	from := min(max(int(num("page")), 0)*per, len(match))
 	items := []Found{}
-	for _, f := range match[from:min(from+perPage, len(match))] {
+	for _, f := range match[from:min(from+per, len(match))] {
 		if _, err := os.Lstat(f.path); err == nil { // the rest was just deleted or moved
 			items = append(items, Found{f.path, filepath.Base(f.path), f.size, f.mtime})
 		}
@@ -163,7 +199,7 @@ func (s *Service) listed(w http.ResponseWriter, r *http.Request) {
 	slices.SortFunc(types, func(a, b Format) int {
 		return cmp.Or(cmp.Compare(b.Files, a.Files), cmp.Compare(a.Ext, b.Ext))
 	})
-	httpx.JSON(w, map[string]any{"total": len(match), "bytes": total, "per": perPage, "formats": types, "items": items})
+	httpx.JSON(w, map[string]any{"total": len(match), "bytes": total, "per": per, "formats": types, "items": items})
 }
 
 func failed(w http.ResponseWriter, r *http.Request, err error) {

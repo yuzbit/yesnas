@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"time"
 
 	"yesnas/internal/httpx"
@@ -19,12 +20,16 @@ import (
 var (
 	imageExt = regexp.MustCompile(`(?i)\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?)$`)
 	videoExt = regexp.MustCompile(`(?i)\.(mp4|mov|mkv|avi|webm|m4v|ts|m2ts|wmv|flv)$`)
+	pdfExt   = regexp.MustCompile(`(?i)\.pdf$`)
 )
+
+const maxPDF = 64 << 20 // it is read into memory
 
 // thumbs generates thumbnails with ffmpeg and caches them on the drive; they are regenerated after the file changes.
 type thumbs struct {
 	dir  string
 	slot chan struct{} // number generated at the same time
+	page chan struct{} // the same for documents, which take more memory
 }
 
 func newThumbs() *thumbs {
@@ -32,7 +37,7 @@ func newThumbs() *thumbs {
 	if err != nil {
 		dir = os.TempDir()
 	}
-	return &thumbs{filepath.Join(dir, "yesnas", "thumbs"), make(chan struct{}, 3)}
+	return &thumbs{filepath.Join(dir, "yesnas", "thumbs"), make(chan struct{}, 3), make(chan struct{}, 1)}
 }
 
 var sizes = map[string]int{"s": 400, "l": 1920}
@@ -42,15 +47,15 @@ func (t *thumbs) get(ctx context.Context, path, size string) (string, error) {
 	if !ok {
 		return "", errors.New("Invalid size")
 	}
-	video := videoExt.MatchString(path)
-	if !video && !imageExt.MatchString(path) {
+	video, pdf := videoExt.MatchString(path), pdfExt.MatchString(path)
+	if !video && !pdf && !imageExt.MatchString(path) {
 		return "", errors.New("No thumbnail")
 	}
 	st, err := os.Stat(path)
 	if err != nil {
 		return "", plain(err)
 	}
-	if !st.Mode().IsRegular() {
+	if !st.Mode().IsRegular() || pdf && st.Size() > maxPDF {
 		return "", errors.New("No thumbnail")
 	}
 	id := fmt.Appendf(nil, "%s|%d|%d|%d", path, st.Size(), st.ModTime().UnixNano(), px)
@@ -63,9 +68,13 @@ func (t *thumbs) get(ctx context.Context, path, size string) (string, error) {
 	if exists(out) {
 		return out, nil
 	}
+	slot := t.slot
+	if pdf {
+		slot = t.page
+	}
 	select {
-	case t.slot <- struct{}{}:
-		defer func() { <-t.slot }()
+	case slot <- struct{}{}:
+		defer func() { <-slot }()
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
@@ -79,6 +88,12 @@ func (t *thumbs) get(ctx context.Context, path, size string) (string, error) {
 	defer cancel()
 	tmp := out + "." + newID()
 	defer os.Remove(tmp)
+	if pdf {
+		if err := pdfCover(ctx, path, tmp, px); err != nil {
+			return "", err
+		}
+		return out, os.Rename(tmp, out)
+	}
 	fit := resize(ctx, path, px)
 	// only local files may be read: formats like playlists reference other addresses
 	make := func(seek ...string) error {
@@ -104,6 +119,17 @@ func (t *thumbs) get(ctx context.Context, path, size string) (string, error) {
 		return "", err
 	}
 	return out, os.Rename(tmp, out)
+}
+
+// pdfCover draws the first page in another process, so a corrupt file cannot take down this program.
+func pdfCover(ctx context.Context, path, out string, px int) error {
+	exe := fmt.Sprintf("/proc/%d/exe", os.Getpid()) // the original file has been replaced after an update
+	cmd := exec.CommandContext(ctx, "nice", "-n10", exe, "pdf-cover", path, out, strconv.Itoa(px))
+	cmd.Env = append(os.Environ(), "GOMEMLIMIT=600MiB")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("pdf: %w %.200s", err, b)
+	}
+	return nil
 }
 
 func (s *Service) thumb(w http.ResponseWriter, r *http.Request) {

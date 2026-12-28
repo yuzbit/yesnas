@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -49,6 +50,13 @@ func run(ctx context.Context) error {
 	}
 	if len(os.Args) == 4 && os.Args[1] == "pdf" { // reads PDFs during search
 		return search.PDF(os.Stdout, os.Args[2], os.Args[3])
+	}
+	if len(os.Args) == 5 && os.Args[1] == "pdf-cover" { // draws the first page for a thumbnail
+		px, err := strconv.Atoi(os.Args[4])
+		if err != nil {
+			return err
+		}
+		return search.Cover(os.Args[2], os.Args[3], px)
 	}
 	if len(os.Args) > 4 && os.Args[1] == "confined" { // runs the program that extracts archives
 		return files.Confine(os.Args[2], os.Args[3], os.Args[4:])

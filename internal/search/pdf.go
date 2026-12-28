@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/klippa-app/go-pdfium"
+	"github.com/klippa-app/go-pdfium/references"
 	"github.com/klippa-app/go-pdfium/requests"
 	"github.com/klippa-app/go-pdfium/webassembly"
 	"github.com/tetratelabs/wazero"
@@ -28,6 +30,22 @@ type pdfDoc struct {
 
 // PDF is the yesnas pdf command: it extracts text and writes JSON. PDFium runs in a sandbox and cannot touch the drives.
 func PDF(out io.Writer, path, dir string) error {
+	return openPDF(path, func(lib pdfium.Pdfium, file references.FPDF_DOCUMENT) error { return readPages(lib, file, out, dir) })
+}
+
+// Cover is the yesnas pdf-cover command: the first page as a JPEG that fits in px by px.
+func Cover(path, out string, px int) error {
+	return openPDF(path, func(lib pdfium.Pdfium, file references.FPDF_DOCUMENT) error {
+		_, err := lib.RenderToFile(&requests.RenderToFile{
+			RenderPageInPixels: &requests.RenderPageInPixels{Page: requests.Page{ByIndex: &requests.PageByIndex{Document: file}}, Width: px, Height: px},
+			OutputFormat:       requests.RenderToFileOutputFormatJPG, OutputTarget: requests.RenderToFileOutputTargetFile,
+			OutputQuality: 85, TargetFilePath: out,
+		})
+		return err
+	})
+}
+
+func openPDF(path string, use func(pdfium.Pdfium, references.FPDF_DOCUMENT) error) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -52,14 +70,18 @@ func PDF(out io.Writer, path, dir string) error {
 	if err != nil {
 		return err
 	}
-	count, err := lib.FPDF_GetPageCount(&requests.FPDF_GetPageCount{Document: file.Document})
+	return use(lib, file.Document)
+}
+
+func readPages(lib pdfium.Pdfium, file references.FPDF_DOCUMENT, out io.Writer, dir string) error {
+	count, err := lib.FPDF_GetPageCount(&requests.FPDF_GetPageCount{Document: file})
 	if err != nil {
 		return err
 	}
 	var doc pdfDoc
 	var text strings.Builder
 	for i := range min(count.PageCount, maxPages) {
-		page := requests.Page{ByIndex: &requests.PageByIndex{Document: file.Document, Index: i}}
+		page := requests.Page{ByIndex: &requests.PageByIndex{Document: file, Index: i}}
 		t, err := lib.GetPageText(&requests.GetPageText{Page: page})
 		if err == nil {
 			text.WriteString(t.Text + "\n")

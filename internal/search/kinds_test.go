@@ -22,3 +22,12 @@ func TestKindPattern(t *testing.T) {
 		t.Error("an unknown kind has a pattern")
 	}
 }
+
+// Everything without a card of its own in the app ends up under other, so the cards add up.
+func TestBroad(t *testing.T) {
+	for name, want := range map[string]string{"a.jpg": "image", "b.mp4": "video", "c.flac": "audio", "d.pdf": "doc", "e.zip": "zip", "f.iso": other, "g.qcow2": other, "h.go": other, "i": other} {
+		if got := broad(files.Kind(name, 1)); got != want {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
