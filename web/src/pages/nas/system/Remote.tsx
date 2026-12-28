@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { DDNS_PROVIDERS, loadRemote, remote, saveRemote, type Ddns, type Remote as State } from '../../../api/remote'
 import { Field, Input, Select } from '../../../components/form'
+import { Icon } from '../../../components/Icon'
 import { ICON } from '../../../components/icons'
 import { Dialog } from '../../../components/overlay'
 import { Qr } from '../../../components/Qr'
@@ -100,6 +101,13 @@ function FinderDialog({ open, now, onClose }: { open: boolean; now: boolean; onC
   )
 }
 
+/** Tailscale's own mark: nine dots, a T of them bright */
+const Mark = () => (
+  <svg viewBox="0 0 20 20" className="size-5 shrink-0" fill="currentColor" aria-hidden="true">
+    {[3, 10, 17].flatMap((y) => [3, 10, 17].map((x) => <circle key={`${x} ${y}`} cx={x} cy={y} r="2.3" opacity={y === 10 || (y === 17 && x === 10) ? 1 : 0.35} />))}
+  </svg>
+)
+
 /** Everything in one place: turning it on, signing in, and the address once it is connected */
 function TailscaleDialog({ open, tn, onClose }: { open: boolean; tn: State['tunnel']; onClose: () => void }) {
   const [want, setWant] = useState<boolean | null>(null) // while the NAS is switching
@@ -130,7 +138,16 @@ function TailscaleDialog({ open, tn, onClose }: { open: boolean; tn: State['tunn
   }
   const login = tn.state === 'login'
   return (
-    <Dialog open={open} onClose={onClose} size="sm" title="Tailscale">
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={
+        <span className="flex items-center gap-3">
+          <Mark />
+          Tailscale
+        </span>
+      }
+    >
       <div>
         <DialogRow label={t`Turn on Tailscale`} desc={t`Access from the internet through an encrypted tunnel. No public IP needed`}>
           <Toggle on={on} label="Tailscale" disabled={want !== null} onChange={(v) => void turn(v)} />
@@ -148,25 +165,39 @@ function TailscaleDialog({ open, tn, onClose }: { open: boolean; tn: State['tunn
           </div>
         )}
         {on && !!tn.auth && (
-          <div className="flex min-h-48 items-center gap-5 py-4">
-            {login && tn.auth.length <= 106 && (
-              <div className="shrink-0 rounded-lg bg-white p-2.5 max-sm:hidden">
-                <Qr text={tn.auth} className="size-32" />
-              </div>
-            )}
-            <div className="min-w-0 text-[13px]">
-              <p className="font-medium">{login ? t`Sign in to Tailscale` : t`Approve this device`}</p>
-              <p className="mt-1.5 leading-relaxed text-sub">
-                {login ? t`Use the same account on your phone and other devices. This window updates once you've signed in.` : tunnelDesc(tn)}
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="primary" onClick={() => window.open(tn.auth, '_blank', 'noopener')}>
-                  {login ? t`Sign in` : t`Approve`}
+          <div className="pt-5 pb-1">
+            <p className="text-[15px] font-medium">{login ? t`Sign in to Tailscale` : t`Approve this device`}</p>
+            <p className="mt-1 text-[13px] leading-relaxed text-sub">{login ? t`Choose either way. This window updates once you've signed in.` : tunnelDesc(tn)}</p>
+            <div className="mt-5 flex items-center">
+              {/* phones show no code: they can't scan their own screen */}
+              {login && tn.auth.length <= 106 && (
+                <div className="mr-6 flex shrink-0 flex-col items-center border-r border-edge pr-6 max-sm:hidden">
+                  <div className="rounded-lg bg-white p-2.5">
+                    <Qr text={tn.auth} className="size-36" />
+                  </div>
+                  <div className="mt-3 flex items-center gap-2 text-[13px]">
+                    <Icon d={ICON.scan} size={15} stroke={2} />
+                    {t`Scan with your phone`}
+                  </div>
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <Button variant="accent" icon={ICON.external} className="h-10 w-full" onClick={() => window.open(tn.auth, '_blank', 'noopener')}>
+                  {login ? t`Sign in with browser` : t`Approve`}
                 </Button>
-                <Button size="sm" variant="ghost" icon={ICON.copy} onClick={() => copyText(tn.auth, t`Link copied`)}>
-                  {t`Copy link`}
-                </Button>
+                {login && (
+                  <>
+                    <Button icon={ICON.copy} className="mt-2.5 h-10 w-full border-dash!" onClick={() => copyText(tn.auth, t`Link copied`)}>
+                      {t`Copy sign-in link`}
+                    </Button>
+                    <p className="mt-3 text-xs leading-relaxed text-sub">{t`You can also open the link on another device to sign in.`}</p>
+                  </>
+                )}
               </div>
+            </div>
+            <div role="status" className="mt-5 flex items-center gap-2 text-[13px] text-sub">
+              <Spinner size={14} className="text-accent" />
+              {t`Waiting for approval…`}
             </div>
           </div>
         )}

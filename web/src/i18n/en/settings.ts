@@ -24,5 +24,4 @@ export default {
   '{0} photos and videos recognized': (n: string) => `${plural(n, 'photo or video', 'photos and videos')} recognized`,
   'Install {0} updates?': (n: number) => `Install ${plural(n, 'update', 'updates')}?`,
   '{0} security patches': (n: number) => plural(n, 'security patch', 'security patches'),
-  '{0} packages': (n: number) => plural(n, 'package', 'packages'),
 } satisfies Dict

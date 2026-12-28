@@ -5,7 +5,6 @@ import { checkRelease, installRelease, power, saveSystem, setAutoUpdate, setBeta
 import { DialogRow, NavRow, SettingRow, SettingsPanel } from '../../../components/Settings'
 import { Dialog } from '../../../components/overlay'
 import { Badge, Button, DialogActions, Toggle } from '../../../components/ui'
-import { confirm } from '../../../lib/confirm'
 import { ago, bytes } from '../../../lib/format'
 import { toast } from '../../../lib/toast'
 import { useStore } from '../../../lib/store'
@@ -44,23 +43,13 @@ export function Updates({ s }: Props) {
     await Promise.all([saveSystem('check-update', {}, t`Check complete`), r.can && checkRelease()])
     setChecking(false)
   }
-  const install = async () => {
-    const ok = await confirm({
-      title: t`Install ${n} updates?`,
-      desc: (docker ? t`Includes Docker, so all containers will restart briefly. ` : '') + t`Don't shut down while installing. This page shows the progress.`,
-      confirmText: t`Install`,
-    })
-    if (ok) shownInPage()
-    if (ok) void saveSystem('upgrade', {}, t`Installing updates`, { updates: { ...u, running: true } })
+  const install = () => {
+    setList(false)
+    shownInPage()
+    void saveSystem('upgrade', {}, t`Installing updates`, { updates: { ...u, running: true } })
   }
   const update = async () => {
-    if (!next) return
-    const ok = await confirm({
-      title: t`Update to YesNAS ${next.version}?`,
-      desc: t`Downloads ${bytes(next.size)}. YesNAS restarts when done; this page reconnects and refreshes in a few seconds. Containers, shares and files are not affected.`,
-      confirmText: t`Update`,
-    })
-    if (!ok) return
+    setNotes(false)
     shownInPage()
     setUpdating(true)
     if (!(await installRelease(r.build))) setUpdating(false) // On success, the whole page refreshes after the new version starts
@@ -91,14 +80,9 @@ export function Updates({ s }: Props) {
             )
           }
         >
-          {next?.notes && (
-            <Button size="sm" onClick={() => setNotes(true)}>
-              {t`What's new`}
-            </Button>
-          )}
           {/* a check while installing clears the latest version; the button stays until the page refreshes */}
           {(next || updating || r.installing) && r.can && (
-            <Button size="sm" variant="primary" loading={updating || r.installing} onClick={() => void update()}>
+            <Button size="sm" variant="primary" loading={updating || r.installing} onClick={() => setNotes(true)}>
               {updating || r.installing ? t`Updating` : t`Update`}
             </Button>
           )}
@@ -128,18 +112,13 @@ export function Updates({ s }: Props) {
                   : t`Up to date`
           }
         >
-          {n > 0 && (
-            <Button size="sm" onClick={() => setList(true)}>
-              {t`What's new`}
-            </Button>
-          )}
           {u.reboot && !u.running && (
             <Button size="sm" variant={n ? 'secondary' : 'primary'} onClick={() => void power('reboot')}>
               {t`Restart now`}
             </Button>
           )}
           {(n > 0 || u.running) && (
-            <Button size="sm" variant="primary" loading={u.running} onClick={() => void install()}>
+            <Button size="sm" variant="primary" loading={u.running} onClick={() => setList(true)}>
               {u.running ? t`Installing` : t`Install updates`}
             </Button>
           )}
@@ -166,25 +145,46 @@ export function Updates({ s }: Props) {
         )}
       </SettingsPanel>
 
+      {/* What's new comes with the question, so there is one button to click */}
       <Dialog
-        open={notes}
+        open={notes && !!next}
         onClose={() => setNotes(false)}
         size="sm"
-        title={t`YesNAS ${next?.version ?? ''}`}
-        desc={next?.publishedAt ? ago(Date.parse(next.publishedAt)) : undefined}
-        footer={<Button variant="primary" onClick={() => setNotes(false)}>{t`Done`}</Button>}
+        title={t`Update to YesNAS ${next?.version ?? ''}?`}
+        desc={t`Downloads ${bytes(next?.size ?? 0)}. YesNAS restarts when done; this page reconnects and refreshes in a few seconds. Containers, shares and files are not affected.`}
+        footer={
+          <DialogActions onCancel={() => setNotes(false)} onClick={() => void update()}>
+            {t`Update`}
+          </DialogActions>
+        }
       >
-        <ul className="space-y-2 text-sm leading-6">
-          {noteLines(next?.notes ?? '').map((l, i) => (
-            <li key={i} className="flex gap-2">
-              <span aria-hidden="true" className="mt-2.5 size-1 shrink-0 rounded-full bg-sub" />
-              {l}
-            </li>
-          ))}
-        </ul>
+        {!!next?.notes && (
+          <>
+            <div className="mb-2 text-xs text-sub">{t`What's new`}</div>
+            <ul className="space-y-2 text-sm leading-6">
+              {noteLines(next.notes).map((l, i) => (
+                <li key={i} className="flex gap-2">
+                  <span aria-hidden="true" className="mt-2.5 size-1 shrink-0 rounded-full bg-sub" />
+                  {l}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </Dialog>
 
-      <Dialog open={list} onClose={() => setList(false)} size="sm" title={t`What's new`} desc={t`${n} packages`} footer={<Button variant="primary" onClick={() => setList(false)}>{t`Done`}</Button>}>
+      <Dialog
+        open={list && n > 0}
+        onClose={() => setList(false)}
+        size="sm"
+        title={t`Install ${n} updates?`}
+        desc={(docker ? t`Includes Docker, so all containers will restart briefly. ` : '') + t`Don't shut down while installing. This page shows the progress.`}
+        footer={
+          <DialogActions onCancel={() => setList(false)} onClick={install}>
+            {t`Install`}
+          </DialogActions>
+        }
+      >
         <ul className="divide-y divide-edge">
           {u.packages.map((p) => (
             <li key={p.name} className="py-2.5">

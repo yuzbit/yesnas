@@ -193,9 +193,13 @@ export default {
   'Turn on go.yesnas.com': '启用 go.yesnas.com',
   'Turn on Tailscale': '启用 Tailscale',
   'Sign in to Tailscale': '登录 Tailscale',
-  "Use the same account on your phone and other devices. This window updates once you've signed in.": '手机和其他设备也用同一个账号。登录后，这里会自动更新。',
+  "Choose either way. This window updates once you've signed in.": '任选一种方式完成授权，登录后自动更新。',
+  'Scan with your phone': '手机扫码登录',
+  'Sign in with browser': '在浏览器中登录',
+  'Copy sign-in link': '复制登录链接',
+  'You can also open the link on another device to sign in.': '在其他设备打开链接也可完成登录。',
+  'Waiting for approval…': '等待授权…',
   'Approve this device': '批准这台设备',
-  'Copy link': '复制链接',
   'Link copied': '链接已复制',
   'Turn off Tailscale?': '关闭 Tailscale？',
   "You're connected through Tailscale right now, so this page will stop working. Turn it back on from your local network.":
@@ -593,7 +597,6 @@ export default {
   "Every day between 6 and 7 AM. Won't restart automatically": '每天早上 6 到 7 点之间安装，不会自动重启',
   'Automatic security patches turned on': '自动安装安全补丁已开启',
   'Automatic security patches turned off': '自动安装安全补丁已关闭',
-  '{0} packages': '{0} 个软件包',
   'New {0}': '新增 {0}',
   'Update to YesNAS {0}?': '更新到 YesNAS {0}？',
   'Downloads {0}. YesNAS restarts when done; this page reconnects and refreshes in a few seconds. Containers, shares and files are not affected.':
