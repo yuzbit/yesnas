@@ -34,7 +34,11 @@ type Paper struct {
 	Class    string `json:"class,omitempty"` // of a visa, such as F-2
 	Sure     bool   `json:"sure"`            // otherwise the person is asked
 	Begin    string `json:"begin,omitempty"` // 2006-01-02; when it began or was issued
-	End      string `json:"end,omitempty"`   // when it runs out
+	End      string `json:"end,omitempty"`   // when it runs out; for something bought, its warranty
+	Who      string `json:"who,omitempty"`   // whose it is
+	Store    string `json:"store,omitempty"`
+	Item     string `json:"item,omitempty"`  // what was bought
+	Total    string `json:"total,omitempty"` // as written; of a lease, the rent of a month
 }
 
 // sort is a kind of document.
@@ -48,6 +52,7 @@ type sort struct {
 // more specific ones first
 var sorts = func() []sort {
 	list := []sort{
+		{id: "declaration", group: "id", en: `affidavit|statutory declaration|declaration of|sworn statement`},
 		{id: "visa", group: "id", ends: true, en: `visa`},
 		{id: "passport", group: "id", ends: true, en: `passport`},
 		{id: "license", group: "id", ends: true, en: `driver'?s? licen[cs]e|driving licen[cs]e`},
@@ -104,7 +109,10 @@ const (
 	enough  = 20_000 // of the text, for the dates
 	fair    = 2.5    // may be one: the person is asked
 	good    = 3.5
+	longest = 5000 // of the text on a card or in a passport, in bytes
 )
+
+var cards = map[string]bool{"visa": true, "passport": true, "license": true, "permit": true, "idcard": true}
 
 var visaClass = regexp.MustCompile(`\b(?:class|type)\b.{0,16}?\b([abefhjklmopqrtu])[- ]?(\d[ab]?)\b`)
 
@@ -125,8 +133,9 @@ func sortOut(path, body string, picture bool) Paper {
 	}
 	var best sort
 	var most, next float64
+	first := 0 // where the best one is in the text
 	for _, k := range sorts {
-		n := 0.0
+		n, from := 0.0, len(head)
 		if k.name.MatchString(name) {
 			n += 3
 		}
@@ -134,20 +143,23 @@ func sortOut(path, body string, picture bool) Paper {
 			n += 1.5
 		}
 		if at := k.name.FindStringIndex(head); at != nil {
-			if n += 1.5; at[0] < 300 {
+			if n, from = n+1.5, at[0]; from < 300 {
 				n++
 			}
 		}
 		if n == 0 {
 			continue
 		}
-		n += extra[k.group]
+		// a long text without it in the name only talks about the card or booklet
+		if n += extra[k.group]; cards[k.id] && len(text) > longest && !k.name.MatchString(name) {
+			n -= 3
+		}
 		switch {
-		case n > most:
+		case n > most, n == most && k.group == "money" && best.group == k.group && from < first: // an invoice that mentions a warranty
 			if best.group != k.group {
 				next = most
 			}
-			best, most = k, n
+			best, most, first = k, n, from
 		case k.group != best.group && n > next:
 			next = n
 		}
@@ -171,6 +183,7 @@ func sortOut(path, body string, picture bool) Paper {
 			out.End = d.at.Format(time.DateOnly)
 		}
 	}
+	out.facts(body)
 	return out
 }
 
@@ -184,6 +197,8 @@ type sortedAs struct {
 const mostPapers = 5000
 
 const paperName = `\.(txt|md|markdown|csv|docx|xlsx|pptx|pdf)$`
+
+var paperExt = regexp.MustCompile(`(?i)` + paperName)
 
 var officeExt = regexp.MustCompile(`(?i)\.(docx|xlsx|pptx|pdf)$`)
 
@@ -327,6 +342,47 @@ func (s *Service) sortSome(ctx context.Context, paths []string, into map[string]
 	return rows.Err()
 }
 
+// brief says what the documents among the files found are, for the line under their names.
+func (s *Service) brief(ctx context.Context, lists ...[]*Hit) {
+	var paths []string
+	for _, list := range lists {
+		for _, h := range list {
+			if !h.Dir && (imageExt.MatchString(h.Name) || paperExt.MatchString(h.Name)) {
+				paths = append(paths, h.Path)
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return
+	}
+	is := map[string]Paper{}
+	said, err := s.saidBy(ctx, auth.Name(ctx))
+	if err == nil {
+		err = s.sortSome(ctx, paths, is)
+	}
+	if err != nil { // they are still found without it
+		if ctx.Err() == nil {
+			slog.Warn("search brief", "err", err)
+		}
+		return
+	}
+	for _, list := range lists {
+		for _, h := range list {
+			p, ok := is[h.Path]
+			if !ok {
+				continue
+			}
+			p.Size, p.Modified = h.Size, h.Modified
+			if g, ok := said.of(p); ok {
+				p = g.on(p)
+			}
+			if p.Sure && p.Kind != "" {
+				h.Paper = &p
+			}
+		}
+	}
+}
+
 type choice struct {
 	path, group      string
 	kind, begin, end string // confirmed when it was scanned; empty otherwise
@@ -337,7 +393,7 @@ type choice struct {
 func (c choice) on(p Paper) Paper {
 	p.Sure = true
 	if c.group != p.Group {
-		p.Group, p.Kind, p.Class, p.Begin, p.End = c.group, "", "", "", ""
+		p = Paper{Path: p.Path, Name: p.Name, Size: p.Size, Modified: p.Modified, Group: c.group, Sure: true}
 	}
 	if c.kind == "" && c.begin == "" && c.end == "" {
 		return p

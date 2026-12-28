@@ -3,7 +3,7 @@ package search
 // Chinese phrasings understood in questions, kept apart so the parser itself is English only.
 
 const (
-	zhAskEnd   = `到期|过期|失效|截止|有效期|什么时候结束|续(?:签|约|保)`
+	zhAskEnd   = `到期|过期|失效|截止|有效期|什么时候结束|续(?:签|约|保|费)`
 	zhAskWhen  = `什么时候|啥时候|何时|哪天|哪一?年|哪个?月|几号|几月|日期|多久`
 	zhAskMoney = `多少钱|多少|金额|价格|费用`
 	// what a question is made of besides its subject

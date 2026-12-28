@@ -3,7 +3,7 @@ package search
 // Chinese names and words of the documents in sorted.go, by the same keys.
 
 var zhSorts = map[string]string{
-	"visa": `签证`, "passport": `护照`, "license": `驾驶证|驾照|行驶证`, "permit": `居住证|居留许可|绿卡|工卡`, "status": `入境记录|资格证明`,
+	"declaration": `声明书?|承诺书|委托书|授权书|公证书`, "visa": `签证`, "passport": `护照`, "license": `驾驶证|驾照|行驶证`, "permit": `居住证|居留许可|绿卡|工卡`, "status": `入境记录|资格证明`,
 	"idcard": `身份证|社保卡`, "certificate": `出生证明|出生医学证明|结婚证|户口`,
 	"autocover": `车险|汽车保险|机动车.{0,8}保险|交强险`, "healthcover": `医疗保险|健康保险|健康险|医疗险|医保`, "homecover": `房屋保险|家财险|租客保险`, "insurance": `保险|保单`,
 	"lease": `租赁合同|租房合同|租约|续租|房屋租`, "utility": `电费|水费|燃气费|物业费|宽带费|水电`, "property": `房产证|不动产|房贷|购房合同`,

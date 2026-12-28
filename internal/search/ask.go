@@ -212,6 +212,8 @@ type stamp struct {
 }
 
 func stamps(text string) (out []stamp) {
+	// Chinese passports write the month twice, as a number and by name; every byte stays where it was
+	text = zhMonthToo.ReplaceAllStringFunc(text, func(s string) string { return s[:2] + strings.Repeat(" ", len(s)-5) + s[len(s)-3:] })
 	for _, m := range dates.FindAllStringSubmatchIndex(text, 2000) {
 		get := func(i int) string {
 			if m[2*i] < 0 {
@@ -520,5 +522,10 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request) {
 	if out.List, out.Answer = q.reply(list); out.List == nil {
 		out.List = []Source{}
 	}
+	var shown []*Hit
+	for i := range out.List {
+		shown = append(shown, &out.List[i].Hit)
+	}
+	s.brief(ctx, shown)
 	httpx.JSON(w, out)
 }

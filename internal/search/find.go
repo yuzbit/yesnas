@@ -32,6 +32,7 @@ type Hit struct {
 	Size     int64  `json:"size"`
 	Modified int64  `json:"modified"`
 	Text     string `json:"text,omitempty"` // the matched text with its context
+	Paper    *Paper `json:"paper,omitempty"`
 }
 
 var escape = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
@@ -87,6 +88,7 @@ func (s *Service) find(w http.ResponseWriter, r *http.Request) {
 		for k, list := range out {
 			out[k] = slices.DeleteFunc(list, func(h Hit) bool { return auth.CheckPath(r.Context(), h.Path, false) != nil })
 		}
+		s.brief(ctx, each(out["names"]), each(out["texts"]))
 	}
 	if err != nil {
 		if r.Context().Err() == nil {
@@ -96,6 +98,13 @@ func (s *Service) find(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, out)
+}
+
+func each(list []Hit) (out []*Hit) {
+	for i := range list {
+		out = append(out, &list[i])
+	}
+	return
 }
 
 // wished finds the kind of file described in a sentence. For images and any type, the home directory mostly holds program files, so it goes last.

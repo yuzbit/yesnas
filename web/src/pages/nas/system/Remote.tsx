@@ -141,6 +141,7 @@ function TailscaleDialog({ open, tn, onClose }: { open: boolean; tn: State['tunn
     <Dialog
       open={open}
       onClose={onClose}
+      size="sm"
       title={
         <span className="flex items-center gap-3">
           <Mark />
@@ -171,26 +172,26 @@ function TailscaleDialog({ open, tn, onClose }: { open: boolean; tn: State['tunn
             <div className="mt-5 flex items-center">
               {/* phones show no code: they can't scan their own screen */}
               {login && tn.auth.length <= 106 && (
-                <div className="mr-6 flex shrink-0 flex-col items-center border-r border-edge pr-6 max-sm:hidden">
-                  <div className="rounded-lg bg-white p-2.5">
-                    <Qr text={tn.auth} className="size-36" />
+                <div className="mr-5 flex shrink-0 flex-col items-center border-r border-edge pr-5 max-sm:hidden">
+                  <div className="rounded-lg bg-white p-2">
+                    <Qr text={tn.auth} className="size-28" />
                   </div>
-                  <div className="mt-3 flex items-center gap-2 text-[13px]">
-                    <Icon d={ICON.scan} size={15} stroke={2} />
+                  <div className="mt-2.5 flex items-center gap-1.5 text-xs">
+                    <Icon d={ICON.scan} size={13} stroke={2} />
                     {t`Scan with your phone`}
                   </div>
                 </div>
               )}
               <div className="min-w-0 flex-1">
-                <Button variant="accent" icon={ICON.external} className="h-10 w-full" onClick={() => window.open(tn.auth, '_blank', 'noopener')}>
+                <Button variant="accent" icon={ICON.external} className="w-full" onClick={() => window.open(tn.auth, '_blank', 'noopener')}>
                   {login ? t`Sign in with browser` : t`Approve`}
                 </Button>
                 {login && (
                   <>
-                    <Button icon={ICON.copy} className="mt-2.5 h-10 w-full border-dash!" onClick={() => copyText(tn.auth, t`Link copied`)}>
+                    <Button icon={ICON.copy} className="mt-2 w-full border-dash!" onClick={() => copyText(tn.auth, t`Link copied`)}>
                       {t`Copy sign-in link`}
                     </Button>
-                    <p className="mt-3 text-xs leading-relaxed text-sub">{t`You can also open the link on another device to sign in.`}</p>
+                    <p className="mt-2.5 text-xs leading-relaxed text-sub">{t`You can also open the link on another device to sign in.`}</p>
                   </>
                 )}
               </div>
