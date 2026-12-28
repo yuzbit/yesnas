@@ -3,8 +3,9 @@ import { DDNS_PROVIDERS, loadRemote, remote, saveRemote, type Ddns, type Remote 
 import { Field, Input, Select } from '../../../components/form'
 import { ICON } from '../../../components/icons'
 import { Dialog } from '../../../components/overlay'
+import { Qr } from '../../../components/Qr'
 import { DialogRow, NavRow, SettingsPanel } from '../../../components/Settings'
-import { Button, DialogActions, Toggle, Knock } from '../../../components/ui'
+import { Button, DialogActions, Spinner, Toggle, Knock } from '../../../components/ui'
 import { usePoll } from '../../../lib/hooks'
 import { confirm } from '../../../lib/confirm'
 import { copyText } from '../../../lib/copy'
@@ -99,15 +100,26 @@ function FinderDialog({ open, now, onClose }: { open: boolean; now: boolean; onC
   )
 }
 
+/** Everything in one place: turning it on, signing in, and the address once it is connected */
 function TailscaleDialog({ open, tn, onClose }: { open: boolean; tn: State['tunnel']; onClose: () => void }) {
-  const [on, setOn] = useState(tn.on)
-  const [last, setLast] = useState(false)
-  if (open !== last) {
-    setLast(open)
-    if (open) setOn(tn.on)
+  const [want, setWant] = useState<boolean | null>(null) // while the NAS is switching
+  const on = want ?? tn.on
+  const turn = async (next: boolean) => {
+    // This page itself may have come through the tunnel
+    if (!next && tn.url && new URL(tn.url).hostname === location.hostname) {
+      const ok = await confirm({
+        title: t`Turn off Tailscale?`,
+        desc: t`You're connected through Tailscale right now, so this page will stop working. Turn it back on from your local network.`,
+        confirmText: t`Turn off`,
+        danger: true,
+      })
+      if (!ok) return
+    }
+    setWant(next)
+    await act('tunnel', { on: next })
+    setWant(null)
   }
   const logout = async () => {
-    onClose()
     const ok = await confirm({
       title: t`Sign out of Tailscale?`,
       desc: t`You won't be able to reach this NAS from the internet, and devices connected through Tailscale will disconnect. To sign in again, open this page on your local network. The address may change after you sign in again.`,
@@ -116,39 +128,56 @@ function TailscaleDialog({ open, tn, onClose }: { open: boolean; tn: State['tunn
     })
     if (ok) await act('logout', {})
   }
+  const login = tn.state === 'login'
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      size="sm"
-      title="Tailscale"
-      footer={
-        <DialogActions onCancel={onClose} disabled={on === tn.on} onClick={async () => (await act('tunnel', { on }), onClose())}>
-          {t`Save`}
-        </DialogActions>
-      }
-    >
+    <Dialog open={open} onClose={onClose} size="sm" title="Tailscale">
       <div>
         <DialogRow label={t`Turn on Tailscale`} desc={t`Access from the internet through an encrypted tunnel. No public IP needed`}>
-          <Toggle on={on} label="Tailscale" onChange={setOn} />
+          <Toggle on={on} label="Tailscale" disabled={want !== null} onChange={(v) => void turn(v)} />
         </DialogRow>
-        {tn.on && tn.state !== 'on' && (
-          <DialogRow label={t`Status`} desc={tunnelDesc(tn)}>
-            {!!tn.auth && (
-              <Button size="sm" onClick={() => window.open(tn.auth, '_blank', 'noopener')}>
-                {tn.state === 'login' ? t`Sign in` : t`Approve`}
-              </Button>
+        {on && !tn.auth && tn.state !== 'on' && (
+          <div role="status" className="flex min-h-48 items-center justify-center gap-2.5 px-4 text-center text-[13px] text-sub">
+            {tn.state === 'error' ? (
+              bad(tn.error)
+            ) : (
+              <>
+                <Spinner />
+                {t`Connecting…`}
+              </>
             )}
-          </DialogRow>
+          </div>
         )}
-        {tn.on && tn.state === 'on' && (
+        {on && !!tn.auth && (
+          <div className="flex min-h-48 items-center gap-5 py-4">
+            {login && tn.auth.length <= 106 && (
+              <div className="shrink-0 rounded-lg bg-white p-2.5 max-sm:hidden">
+                <Qr text={tn.auth} className="size-32" />
+              </div>
+            )}
+            <div className="min-w-0 text-[13px]">
+              <p className="font-medium">{login ? t`Sign in to Tailscale` : t`Approve this device`}</p>
+              <p className="mt-1.5 leading-relaxed text-sub">
+                {login ? t`Use the same account on your phone and other devices. This window updates once you've signed in.` : tunnelDesc(tn)}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button size="sm" variant="primary" onClick={() => window.open(tn.auth, '_blank', 'noopener')}>
+                  {login ? t`Sign in` : t`Approve`}
+                </Button>
+                <Button size="sm" variant="ghost" icon={ICON.copy} onClick={() => copyText(tn.auth, t`Link copied`)}>
+                  {t`Copy link`}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+        {on && tn.state === 'on' && (
           <DialogRow label={t`Address`} desc={addr(tn.url)}>
             <Button size="sm" variant="ghost" icon={ICON.copy} onClick={() => copyText(tn.url, t`Address copied`)}>
               {t`Copy`}
             </Button>
           </DialogRow>
         )}
-        {!!tn.user && (
+        {on && !!tn.user && (
           <DialogRow label={t`Account`} desc={tn.user}>
             <Button size="sm" variant="ghost" onClick={() => void logout()}>
               {t`Sign out`}

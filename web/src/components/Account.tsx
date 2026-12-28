@@ -5,12 +5,12 @@ import { addPasskey, loadPasskeys, passkeyHere, removePasskey, type Passkey } fr
 import { loadSharing } from '../api/sharing'
 import { confirm } from '../lib/confirm'
 import { copyText } from '../lib/copy'
-import { qr } from '../lib/qr'
 import { useStore } from '../lib/store'
 import { toast } from '../lib/toast'
 import { Field, Input } from './form'
 import { ICON } from './icons'
 import { Dialog } from './overlay'
+import { Qr } from './Qr'
 import { SectionRow, RowLink } from './Sections'
 import { Button, DialogActions } from './ui'
 import { ago, ymd } from '../lib/format'
@@ -308,15 +308,10 @@ function AddPasskey({ open, onClose, onAdded }: Props & { onAdded: () => void })
 function Scan({ secret, name }: { secret: string; name: string }) {
   const who = encodeURIComponent(name)
   const url = `otpauth://totp/YesNAS${who.length < 24 ? `:${who}` : ''}?secret=${secret}&issuer=YesNAS`
-  const path = qr(url)
-    .flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : '')))
-    .join('')
   return (
     <div className="flex items-center gap-5 max-sm:flex-col max-sm:text-center">
       <a href={url} aria-label={t`Open in authenticator`} className="shrink-0 rounded-lg bg-white p-2.5">
-        <svg viewBox="0 0 37 37" className="size-36" shapeRendering="crispEdges" aria-hidden="true">
-          <path d={path} fill="#000" />
-        </svg>
+        <Qr text={url} className="size-36" />
       </a>
       <div className="min-w-0 text-[13px]">
         <p className="font-medium">{t`Scan with an authenticator app on your phone`}</p>
