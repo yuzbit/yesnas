@@ -62,6 +62,9 @@ func (t *thumbs) get(ctx context.Context, path, size string) (string, error) {
 	if heicExt.MatchString(path) {
 		id = append(id, "|2"...) // old ones had only one small piece
 	}
+	if video {
+		id = append(id, "|2"...) // old ones were from second 5
+	}
 	sum := sha256.Sum256(id)
 	name := hex.EncodeToString(sum[:16])
 	out := filepath.Join(t.dir, name[:2], name+".jpg")
@@ -94,29 +97,24 @@ func (t *thumbs) get(ctx context.Context, path, size string) (string, error) {
 		}
 		return out, os.Rename(tmp, out)
 	}
-	fit := resize(ctx, path, px)
-	// only local files may be read: formats like playlists reference other addresses
-	make := func(seek ...string) error {
-		args := append([]string{"-nostdin", "-v", "error", "-protocol_whitelist", "file", "-threads", "2"}, seek...)
-		args = append(append(args, "-i", "file:"+path), fit...)
-		args = append(args, "-frames:v", "1", "-q:v", "4", "-f", "mjpeg", "-y", tmp)
-		b, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("ffmpeg: %w %.200s", err, b)
-		}
-		if st, err := os.Stat(tmp); err != nil || st.Size() == 0 {
-			return errors.New("No image")
-		}
-		return nil
-	}
 	if video {
-		err = make("-ss", "5")
+		b, err := videoCover(ctx, path, px)
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(tmp, b, 0o600); err != nil {
+			return "", err
+		}
+		return out, os.Rename(tmp, out)
 	}
-	if !video || err != nil { // for videos under 5 seconds, take the first frame
-		err = make()
+	// only local files may be read: formats like playlists reference other addresses
+	args := append([]string{"-nostdin", "-v", "error", "-protocol_whitelist", "file", "-threads", "2", "-i", "file:" + path}, resize(ctx, path, px)...)
+	args = append(args, "-frames:v", "1", "-q:v", "4", "-f", "mjpeg", "-y", tmp)
+	if b, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("ffmpeg: %w %.200s", err, b)
 	}
-	if err != nil {
-		return "", err
+	if st, err := os.Stat(tmp); err != nil || st.Size() == 0 {
+		return "", errors.New("No image")
 	}
 	return out, os.Rename(tmp, out)
 }
