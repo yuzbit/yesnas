@@ -57,7 +57,7 @@ func (s *Service) SendRecover(ctx context.Context, u auth.User, token, lang stri
 	return s.Mail(ctx, u.Email, subject, html, text, map[string][]byte{"logo": logo})
 }
 
-var featureName = map[string]string{"home": "Overview", "files": "Files", "storage": "Storage", "apps": "Apps", "vm": "Virtual machines", "terminal": "Terminal", "system": "System"}
+var featureName = map[string]string{"home": "Overview", "files": "Files", "photos": "Photos", "downloads": "Downloads", "storage": "Storage", "apps": "Apps", "vm": "Virtual machines", "terminal": "Terminal", "system": "System"}
 
 // item is one row of permissions: a value can have several, one per line
 type item struct {

@@ -85,7 +85,10 @@ function Main() {
   useStore(zone) // Changing the time zone updates the times on the page
   useEffect(keepNetwork, [])
   // Paths everywhere are shown using stored names
-  useEffect(() => void (loadSharing(), loadMounts(), loadWebApps()), [])
+  useEffect(() => void (loadSharing(), loadMounts()), [])
+  // The apps shown are the ones this user may use
+  const rights = useSelect(account, (a) => JSON.stringify(a?.perm?.apps))
+  useEffect(() => void loadWebApps(), [rights])
   const viewing = useStore(previews).length > 0
   // Close everything on sign-out
   useEffect(() => () => previews.set([]), [])
@@ -94,7 +97,7 @@ function Main() {
   const acc = useStore(account)
   // Switch from a page without permission to the first usable one; this happens when a link is opened directly or permission was just revoked
   const ok = allowed(acc, pageNeed(route, tab))
-  const first = ['#/', '#/files', '#/nas', '#/apps', '#/vm', '#/terminal', '#/tasks'].find((h) => allowed(acc, hrefNeed(h)))
+  const first = ['#/', '#/files', '#/nas', '#/apps', '#/vm', '#/terminal', '#/tasks', '#/app/photos', '#/app/downloads'].find((h) => allowed(acc, hrefNeed(h)))
   useEffect(() => {
     if (!ok && first && location.hash !== first) replaceHash(first)
   }, [ok, first])

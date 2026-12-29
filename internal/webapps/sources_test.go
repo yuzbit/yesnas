@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"yesnas/internal/auth"
 	"yesnas/internal/files"
 )
 
@@ -41,6 +42,12 @@ func TestCheckSource(t *testing.T) {
 			}
 			return files.Home{Path: "/home/Photos", UID: 7, GID: 8}, nil
 		},
+	}
+	s.People = func(_ context.Context, app string) ([]auth.AppPerson, int64, error) {
+		if app != "photos" {
+			t.Error("asked about", app)
+		}
+		return []auth.AppPerson{{ID: "2", Name: "ann", May: true}}, 3, nil
 	}
 	s.set([]App{{ID: "photos", Upstream: "http://127.0.0.1:1", ImportToken: token}, {ID: "plain", Upstream: "http://127.0.0.1:1"}})
 	mux := http.NewServeMux()
@@ -90,6 +97,14 @@ func TestCheckSource(t *testing.T) {
 		}
 		if code, body = ask("home"); code != want || code == 200 && body != `{"path":"/home/Photos","uid":7,"gid":8}` {
 			t.Error(c.name, "home", code, body)
+		}
+		// the list of people is about no one in particular, so it only needs the token
+		want = 200
+		if c.want == 401 && c.user == "ann" {
+			want = 401
+		}
+		if code, body = ask("members"); code != want || code == 200 && body != `{"last":3,"users":[{"id":"2","name":"ann","admin":false,"may":true}]}` {
+			t.Error(c.name, "members", code, body)
 		}
 	}
 	r := httptest.NewRequest("POST", "/api/v1/webapps/photos/home", nil)

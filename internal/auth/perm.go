@@ -21,7 +21,16 @@ const (
 var yes = true
 
 // Features are the features on the top bar that can be authorized separately. The terminal operates the system directly, so it is only usable or not; the overview is view-only.
-var Features = []string{"home", "files", "storage", "apps", "vm", "terminal", "system"}
+var Features = []string{"home", "files", "photos", "downloads", "storage", "apps", "vm", "terminal", "system"}
+
+// AppFeatures are the embedded apps (see webapps) that are authorized like a feature, by their ID. They are only usable or not:
+// everyone has their own photos and downloads in them.
+var AppFeatures = []string{"photos", "downloads"}
+
+// MayApp says someone with these permissions may use an embedded app; the ones admins add themselves are for everyone.
+func MayApp(role string, perm Perm, id string) bool {
+	return role == Admin || !slices.Contains(AppFeatures, id) || perm.Apps[id] > None
+}
 
 // Perm is the permissions of a user or user group: the level for each feature, whether SSH login is allowed, and whether the web page can be used from the internet.
 type Perm struct {
@@ -57,7 +66,7 @@ func (p Perm) Clean() Perm {
 func level(f string, v int) int {
 	v = min(max(v, None), Full)
 	switch {
-	case f == "terminal" && v > None:
+	case (f == "terminal" || slices.Contains(AppFeatures, f)) && v > None:
 		return Full
 	case f == "home":
 		return min(v, View)
@@ -219,7 +228,7 @@ func need(r *http.Request) (area string, level int, ok bool) {
 
 // allow checks whether a logged-in user may make this request, and returns the reason if not.
 // display names of the features, same as under "Features" on the web page
-var areaName = map[string]string{"home": "Overview", "files": "Files", "storage": "Storage", "apps": "Apps", "vm": "Virtual machines", "terminal": "Terminal", "system": "System"}
+var areaName = map[string]string{"home": "Overview", "files": "Files", "photos": "Photos", "downloads": "Downloads", "storage": "Storage", "apps": "Apps", "vm": "Virtual machines", "terminal": "Terminal", "system": "System"}
 
 func (s *Service) allow(r *http.Request, got session) string {
 	if msg := s.far(r, got); msg != "" {
@@ -231,6 +240,12 @@ func (s *Service) allow(r *http.Request, got session) string {
 	// the profile page shows one's own activity log
 	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/events" && r.URL.Query().Get("actor") == got.name {
 		return ""
+	}
+	// everything about one embedded app needs that app
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/api/v1/webapps/"); ok {
+		if id, _, _ := strings.Cut(rest, "/"); !MayApp(got.role, got.perm, id) {
+			return "You don't have access to this feature. Ask an admin to grant it"
+		}
 	}
 	area, level, ok := need(r)
 	switch {

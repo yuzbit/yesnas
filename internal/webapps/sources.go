@@ -53,6 +53,22 @@ func (s *Service) photosHome(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, out)
 }
 
+// members tells an app's server who there is and who may use it. Someone deleted is no longer listed, with a number up to last.
+func (s *Service) members(w http.ResponseWriter, r *http.Request) {
+	if !s.fromApp(r) {
+		httpx.Fail(w, http.StatusUnauthorized, "The app's token or the user isn't accepted")
+		return
+	}
+	list, last, err := s.People(r.Context(), r.PathValue("id"))
+	if err != nil {
+		slog.Error("list people for a web app", "err", err)
+		httpx.Fail(w, http.StatusInternalServerError, "Can't check the permission right now")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.JSON(w, map[string]any{"users": list, "last": last})
+}
+
 // behalf returns the context of the user an app's server acts for; when ok is false it has already replied.
 // There is no session: the app proves itself with the import token, so this is only answered on this machine.
 func (s *Service) behalf(w http.ResponseWriter, r *http.Request) (ctx context.Context, ok bool) {

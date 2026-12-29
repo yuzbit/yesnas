@@ -16,6 +16,8 @@ func TestAppCall(t *testing.T) {
 		open         bool
 	}{
 		{"POST", "/api/v1/webapps/photos/sources/check", true},
+		{"POST", "/api/v1/webapps/photos/members", true},
+		{"GET", "/api/v1/webapps/photos/members", false},
 		{"POST", "/api/v1/webapps/photos/home", true},
 		{"GET", "/api/v1/webapps/photos/home", false},
 		{"POST", "/api/v1/webapps/photos/home/x", false},
@@ -64,6 +66,11 @@ func TestFilesOf(t *testing.T) {
 		if r, w := CheckPath(ctx, c.path, false) == nil, CheckPath(ctx, c.path, true) == nil; r != c.read || w != c.write || Name(ctx) != "ann" {
 			t.Error(c.role, c.level, c.path, r, w)
 		}
+	}
+	// without Files, Photos and Downloads keep what is theirs in the personal folder, and reach nothing else
+	ctx := filesOf(context.Background(), "ann", Member, Perm{Apps: map[string]int{"photos": Full}, Data: []Folder{{Path: "/pool", Write: true}}})
+	if CheckPath(ctx, "/people/ann/Photos", true) != nil || CheckPath(ctx, "/people/bob", false) == nil || CheckPath(ctx, "/pool", false) == nil || CheckPath(ctx, "/team", false) == nil {
+		t.Error("photos without files")
 	}
 	for _, name := range []string{"", string(make([]byte, 201))} {
 		if _, ok, err := (&Service{}).ActAs(context.Background(), name); ok || err != nil {

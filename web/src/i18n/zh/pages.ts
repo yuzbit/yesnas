@@ -373,7 +373,11 @@ export default {
   'Back to home': '返回首页',
   'Back to sign in': '返回登录',
   'Change password': '修改密码',
-  '{0} can access shared folders but not the admin pages.': '{0} 可以访问共享文件夹，不能进入管理页面。',
+  'No web access': '这个账户不能使用网页',
+  'Your password is correct, but {0} can only use shared folders. Open them from your computer or in the YesNAS app.':
+    '密码正确，但 {0} 只能使用共享文件夹。请在电脑上连接共享文件夹，或用 YesNAS 手机 App 打开。',
+  'To use the web page too, ask an admin to turn on features for this account.': '如果也想使用网页，请联系管理员为这个账户开通功能。',
+  'This is optional. The new password also applies to shared folders and the app.': '不是必须修改。改了之后，共享文件夹和手机 App 也要用新密码。',
   Confirm: '再输一次',
   'Check your email': '查看邮箱',
   "If an email is linked to this account, we've sent a link to reset your password. It's valid for 30 minutes. Didn't get it? Check your spam folder or contact your admin.":
@@ -387,7 +391,7 @@ export default {
   'The new password works for web sign-in, shared folders and SSH password authentication.': '新密码适用于网页登录、共享文件夹访问和 SSH 密码认证。',
   'Save new password': '保存新密码',
   'Folders in between': '中间的文件夹',
-  "This app isn't set up": '这个应用还没有设置好',
+  "This app isn't set up, or you don't have access": '应用还没装好，或者你没有权限',
   People: '人物',
   Albums: '相册',
   '{0} photos': (n: unknown) => `${n} 张`,

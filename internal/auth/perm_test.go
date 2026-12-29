@@ -7,7 +7,8 @@ import (
 
 func TestAllow(t *testing.T) {
 	s := New(nil, nil, nil)
-	viewer := session{name: "Zoë", role: Member, perm: Perm{Apps: map[string]int{"files": Full, "storage": View}}}
+	viewer := session{name: "Zoë", role: Member, perm: Perm{Apps: map[string]int{"files": Full, "storage": View, "photos": Full}}}
+	plain := session{name: "Max", role: Member, perm: Perm{Apps: map[string]int{"files": Full}}}
 	for _, c := range []struct {
 		method, path, remote string
 		who                  session
@@ -27,6 +28,10 @@ func TestAllow(t *testing.T) {
 		{"POST", "/api/v1/webapps/photos/import", "192.168.1.5:1", viewer, true},
 		{"POST", "/api/v1/webapps/photos/import", "192.168.1.5:1", session{perm: Perm{Apps: map[string]int{"home": View}}}, false},
 		{"PUT", "/api/v1/webapps", "192.168.1.5:1", viewer, false},
+		{"GET", "/api/v1/webapps", "192.168.1.5:1", plain, true},
+		{"POST", "/api/v1/webapps/photos/import", "192.168.1.5:1", plain, false},
+		{"GET", "/api/v1/webapps/photos/api/sources", "192.168.1.5:1", plain, false},
+		{"GET", "/api/v1/webapps/notes/api/sources", "192.168.1.5:1", plain, true}, // one an admin added
 		{"GET", "/api/v1/search?q=a", "192.168.1.5:1", viewer, true},
 		{"GET", "/api/v1/search/look?q=a", "192.168.1.5:1", viewer, true},
 		{"POST", "/api/v1/search/sorted", "192.168.1.5:1", viewer, true},

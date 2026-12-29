@@ -120,6 +120,9 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 	if shares.Live() {
 		login.Reserved = func(name string) error { return shares.NameFree(name, 0) }
 	}
+	if err := share.GiveApps(ctx); err != nil {
+		slog.Warn("give the apps to those who had them", "err", err) // tried again on the next start
+	}
 	login.First = func(ctx context.Context, name string) {
 		if !shares.Live() {
 			return
@@ -175,10 +178,9 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 		return webapps.Engine(e), e.URL != ""
 	}
 	finder.Switched, finder.FaceWork = embedded.Follow, embedded.Faces
-	embedded.User = func(r *http.Request) (int64, bool) {
-		id, _, _ := login.CookieUser(r)
-		return id, login.Guarded()
-	}
+	embedded.People = login.AppPeople
+	embedded.User = func(r *http.Request, app string) (int64, bool) { return login.AppUser(r, app), login.Guarded() }
+	embedded.May = func(r *http.Request, app string) bool { return !login.Guarded() || login.MayUse(r, app) }
 	embedded.Admins = func(ctx context.Context) (names []string) {
 		list, _ := login.Users(ctx)
 		for _, u := range list {

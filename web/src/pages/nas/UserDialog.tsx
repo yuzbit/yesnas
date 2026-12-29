@@ -4,7 +4,7 @@ import { attempt, request } from '../../lib/http'
 import { emailError } from '../../lib/net'
 import { useStore } from '../../lib/store'
 import { MailDialog } from './system/Notify'
-import { accessText, FEATURES, merge, NO_ACCESS, over, type Access, type Own } from '../../api/access'
+import { accessText, merge, NO_ACCESS, over, useFeatures, type Access, type Own } from '../../api/access'
 import { change, nameError, newPassword, ROLE_NAME, sharing, type Role, type Sharing, type User } from '../../api/sharing'
 import { Field, Input, Segmented } from '../../components/form'
 import { checkBox } from '../../lib/checkbox'
@@ -24,6 +24,7 @@ type Tab = 'account' | 'features' | 'data' | 'safety'
 export function UserDialog({ s, user, onClose }: { s: Sharing; user: User | 'new' | null; onClose: () => void }) {
   const [f, setF] = useState({ id: 0, name: '', fullName: '', email: '', role: 'member' as Role, on: true, groups: [] as string[], password: '', perm: {} as Own })
   const [tab, setTab] = useState<Tab>('account')
+  const all = useFeatures()
   const [tried, setTried] = useState(false)
   const [busy, setBusy] = useState(false)
   const isNew = user === 'new'
@@ -98,7 +99,8 @@ export function UserDialog({ s, user, onClose }: { s: Sharing; user: User | 'new
   // Hint while typing if the username is wrong; an unchanged old name gets no hint
   const nameShown = tried || !!(name && nameError(name) && !(typeof user === 'object' && user?.name === name))
   const sysName = typeof user === 'object' && user?.name === name ? user.account : undefined
-  const features = admin ? FEATURES.length : Object.values(over(f.perm, from).apps).filter((v) => (v ?? 0) > 0).length
+  const got = over(f.perm, from).apps
+  const features = all.filter((x) => admin || (got[x.id] ?? 0) > 0).length
   return (
     <>
       <Dialog

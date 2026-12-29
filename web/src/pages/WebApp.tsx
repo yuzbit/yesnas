@@ -262,7 +262,7 @@ function WebApp({ id, shown: onScreen }: { id: string; shown: boolean }) {
     }
   }, [start])
 
-  if (!app) return apps.length && onScreen ? <NotFound title={t`This app isn't set up`} /> : null
+  if (!app) return apps.length && onScreen ? <NotFound title={t`This app isn't set up, or you don't have access`} /> : null
   return (
     <>
       {modal && onScreen && (

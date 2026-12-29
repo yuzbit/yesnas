@@ -244,8 +244,9 @@ function Code({ login, onBack }: { login: { name: string; password: string; reme
   )
 }
 
-/** Members can't enter admin pages; here they can change their own password */
+/** The password was right, but the account may only use shared folders: says so. Changing the password is up to them */
 function MemberPage({ name, password, onBack }: { name: string; password: string; onBack: (msg?: string) => void }) {
+  const [changing, setChanging] = useState(false)
   const [next, setNext] = useState('')
   const [again, setAgain] = useState('')
   const [busy, setBusy] = useState(false)
@@ -269,8 +270,27 @@ function MemberPage({ name, password, onBack }: { name: string; password: string
         </button>
       </Page>
     )
+  if (!changing)
+    return (
+      <Page
+        title={t`No web access`}
+        desc={
+          <>
+            {t`Your password is correct, but ${name} can only use shared folders. Open them from your computer or in the YesNAS app.`}
+            <span className="mt-2 block">{t`To use the web page too, ask an admin to turn on features for this account.`}</span>
+          </>
+        }
+      >
+        <form className="mt-10" onSubmit={(e) => (e.preventDefault(), onBack())}>
+          <Primary>{t`Back to sign in`}</Primary>
+        </form>
+        <button type="button" onClick={() => setChanging(true)} className="mt-5 text-[13px] text-sub hover:text-ink">
+          {t`Change password`}
+        </button>
+      </Page>
+    )
   return (
-    <Page title={t`Change password`} desc={t`${name} can access shared folders but not the admin pages.`}>
+    <Page title={t`Change password`} desc={t`This is optional. The new password also applies to shared folders and the app.`}>
       <form
         className="mt-10"
         onSubmit={(e) => {
@@ -311,7 +331,7 @@ function MemberPage({ name, password, onBack }: { name: string; password: string
             {t`Change`}
           </Primary>
         </div>
-        <button type="button" onClick={() => onBack()} className="mt-5 text-[13px] text-sub hover:text-ink">
+        <button type="button" onClick={() => (setChanging(false), setNext(''), setAgain(''), setErr(''))} className="mt-5 text-[13px] text-sub hover:text-ink">
           {t`Back`}
         </button>
       </form>

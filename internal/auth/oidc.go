@@ -426,6 +426,11 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 		fail("access_denied", "This account can only sign in from the local network")
 		return
 	}
+	if !MayApp(got.role, got.perm, appOf(q.Get("redirect_uri"))) {
+		s.rec.Record(events.Warn, ssoSource, fmt.Sprintf("%s doesn't have permission to use %s", got.name, c.Name))
+		fail("access_denied", got.name+" doesn't have permission to use this app")
+		return
+	}
 	if got.role != Admin && len(c.Groups)+len(c.Users) > 0 && !slices.Contains(c.Users, got.id) {
 		mine := map[string]string{}
 		if s.GroupsOf != nil {
@@ -454,6 +459,20 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 	s.rec.Record(events.Info, ssoSource, fmt.Sprintf("%s signed in to %s", got.name, c.Name))
 	done()
 	back(url.Values{"code": {code}})
+}
+
+// appOf is the embedded app a return address belongs to (/apps/<id>/…), empty for an app that runs elsewhere.
+func appOf(redirect string) string {
+	u, err := url.Parse(redirect)
+	if err != nil {
+		return ""
+	}
+	rest, ok := strings.CutPrefix(u.Path, "/apps/")
+	if !ok {
+		return ""
+	}
+	id, _, _ := strings.Cut(rest, "/")
+	return id
 }
 
 func cmpOr(a, b string) string {

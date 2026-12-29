@@ -240,6 +240,12 @@ func newSalt() []byte {
 
 /* —— storage —— */
 
+// lastID is the highest number given to an account so far, deleted ones included
+func (s *Store) lastID(ctx context.Context) (id int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(pg_sequence_last_value(pg_get_serial_sequence('users', 'id')::regclass), 0)`).Scan(&id)
+	return id, err
+}
+
 func (s *Store) list(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, name, role, enabled, last_at, last_from, totp IS NOT NULL, (SELECT count(*) FROM passkeys p WHERE p.user_id = users.id), perms, email, full_name FROM users ORDER BY id`)
 	if err != nil {

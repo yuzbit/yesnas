@@ -36,6 +36,7 @@ func init() {
 		"This account can only be used on the local network":                                          "这个账号只能在内网使用",
 		"%s entered wrong WebDAV passwords too many times. Sign-in paused for 30 minutes":             "%s 用 WebDAV 连续输错密码，已暂停登录 30 分钟",
 		"Overview":         "概览",
+		"Photos":           "相册",
 		"Files":            "文件",
 		"Storage":          "存储",
 		"Apps":             "应用",

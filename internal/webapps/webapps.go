@@ -70,9 +70,14 @@ type Service struct {
 	ActAs  func(ctx context.Context, name string) (context.Context, bool, error)
 	Access func(ctx context.Context, path string) (files.Access, error)
 	Home   func(ctx context.Context) (files.Home, error)
+	// everyone there is and whether they may use an app, so that it keeps its own members in step
+	People func(ctx context.Context, app string) (list []auth.AppPerson, last int64, err error)
 
-	// User is the number of the user signed in to YesNAS in this browser, 0 for nobody; ok is false when YesNAS doesn't ask for a sign-in
-	User func(r *http.Request) (id int64, ok bool)
+	// User is the number of the user signed in to YesNAS in this browser, 0 for nobody and for someone who may not use this app;
+	// ok is false when YesNAS doesn't ask for a sign-in
+	User func(r *http.Request, app string) (id int64, ok bool)
+	// May says the user signed in may use an app; the others aren't told about it
+	May func(r *http.Request, app string) bool
 
 	// the recognition service apps may use (see engine.go), and the names of the admins
 	Engine func(context.Context) (Engine, bool)
@@ -107,6 +112,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/webapps/{id}/import", s.importFolder)
 	mux.HandleFunc("POST /api/v1/webapps/{id}/sources/check", s.checkSource)
 	mux.HandleFunc("POST /api/v1/webapps/{id}/home", s.photosHome)
+	mux.HandleFunc("POST /api/v1/webapps/{id}/members", s.members)
 	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
 		mux.HandleFunc(m+" /api/v1/webapps/{id}/api/{path...}", s.manage)
 	}
@@ -186,19 +192,19 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	// the guard said DENY for YesNAS's own pages; the app's reply decides (SAMEORIGIN if it says nothing)
 	w.Header().Del("X-Frame-Options")
-	s.tellUser(r)
+	s.tellUser(r, id)
 	p.ServeHTTP(w, r)
 }
 
 const userHeader = "X-Host-User"
 
 // tellUser puts who is signed in to YesNAS on a request going to an app; what the browser sent under that name is dropped
-func (s *Service) tellUser(r *http.Request) {
+func (s *Service) tellUser(r *http.Request, app string) {
 	r.Header.Del(userHeader)
 	if s.User == nil {
 		return
 	}
-	if id, ok := s.User(r); ok {
+	if id, ok := s.User(r, app); ok {
 		r.Header.Set(userHeader, strconv.FormatInt(id, 10))
 	}
 }
@@ -219,6 +225,9 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if s.Gone != nil {
 		apps = slices.DeleteFunc(apps, func(a App) bool { return s.Gone(a.ID) })
+	}
+	if s.May != nil {
+		apps = slices.DeleteFunc(apps, func(a App) bool { return !s.May(r, a.ID) })
 	}
 	if !auth.IsAdmin(r.Context()) {
 		for i := range apps {

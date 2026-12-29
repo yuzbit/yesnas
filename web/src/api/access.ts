@@ -2,9 +2,10 @@ import type { Account } from './auth'
 import { account } from './auth'
 import { createContext, useCallback, useContext } from 'react'
 import { useStore } from '../lib/store'
+import { webApps } from './webapps'
 import { t } from '../lib/i18n'
 
-export type Feature = 'home' | 'files' | 'storage' | 'apps' | 'vm' | 'terminal' | 'system'
+export type Feature = 'home' | 'files' | 'photos' | 'downloads' | 'storage' | 'apps' | 'vm' | 'terminal' | 'system'
 /** Feature permissions: the level for each feature (0 none, 1 view, 2 change, 3 also delete), whether SSH is allowed, and whether the web UI can be used from outside the network */
 export type Folder = { path: string; write: boolean }
 /** data is the folders that can be browsed in Files */
@@ -17,12 +18,23 @@ export type Need = Feature | 'admin'
 export const FEATURES: { id: Feature; name: string; desc: string }[] = [
   { id: 'home', name: t`Overview`, desc: t`Status, apps, tasks and activity on the home page` },
   { id: 'files', name: t`Files`, desc: t`Browse, upload and share files` },
+  { id: 'photos', name: t`Photos@app`, desc: t`Their own photos and albums` },
+  { id: 'downloads', name: t`Downloads`, desc: t`Download files and torrents, each with their own list` },
   { id: 'storage', name: t`Storage`, desc: t`Storage pools, drives, shared folders and backups` },
   { id: 'apps', name: t`Apps`, desc: t`Containers and App Center` },
   { id: 'vm', name: t`Virtual machines`, desc: t`Run other operating systems` },
   { id: 'terminal', name: t`Terminal`, desc: t`Full access to the system, same as an admin` },
   { id: 'system', name: t`System`, desc: t`Background tasks, logs and settings` },
 ]
+
+/** The embedded apps that are a feature too (see internal/webapps); they can only be used or not */
+export const isApp = (f: string) => f === 'photos' || f === 'downloads'
+
+/** The features there are on this NAS: an app counts once it is installed */
+export function useFeatures() {
+  const apps = useStore(webApps)
+  return FEATURES.filter((f) => !isApp(f.id) || apps.some((a) => a.id === f.id))
+}
 
 // Only read-only and read-write; 2 is the old "Change" level and becomes read-write on save
 export const LEVEL_NAME = [t`No access`, t`Read-only`, t`Read & write`, t`Read & write`]
@@ -96,6 +108,8 @@ export function pageNeed(route: string, tab: string | null): Need | undefined {
 export function hrefNeed(href: string) {
   const [path, query] = href.replace(/^#\/?/, '').split('?')
   const q = new URLSearchParams(query)
+  const app = path.split('/')[1]
+  if (path.startsWith('app/')) return isApp(app) ? (app as Feature) : undefined
   if (ADMIN_SETTINGS.includes(q.get('go') ?? '')) return 'admin'
   return pageNeed(path.split('/')[0] || 'home', q.get('tab'))
 }
@@ -104,7 +118,7 @@ const SHORT = ['', '{0} read-only', '{0} read and write', '{0} read and write']
 
 /** One-line permission summary, e.g. "Files read-write · Storage read-only · SSH" */
 export function accessText(a: Access, admin: boolean) {
-  const apps = admin ? [t`All features`] : FEATURES.filter((f) => (a.apps[f.id] ?? 0) > 0).map((f) => t(SHORT[a.apps[f.id] ?? 0], f.name))
+  const apps = admin ? [t`All features`] : FEATURES.filter((f) => (a.apps[f.id] ?? 0) > 0).map((f) => (isApp(f.id) ? f.name : t(SHORT[a.apps[f.id] ?? 0], f.name)))
   const n = admin ? 0 : (a.data?.length ?? 0)
   const parts = [...(apps.length ? apps : [t`Shared folders only`]), ...(n ? [t`${n} folders`] : []), ...(a.ssh ? ['SSH'] : []), ...(a.remote ? [t`Remote access`] : [])]
   return parts.join(' · ')

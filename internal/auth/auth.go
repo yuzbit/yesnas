@@ -241,6 +241,24 @@ func (s *Service) CookieUser(r *http.Request) (id int64, name string, ok bool) {
 	return got.id, got.name, true
 }
 
+// AppUser is CookieUser for an embedded app: someone who may not use the app counts as nobody there.
+func (s *Service) AppUser(r *http.Request, app string) int64 {
+	id, _, ok := s.CookieUser(r)
+	if !ok {
+		return 0
+	}
+	if got, err := s.lookup(r); err != nil || !MayApp(got.role, got.perm, app) {
+		return 0
+	}
+	return id
+}
+
+// MayUse says the user signed in may use an embedded app.
+func (s *Service) MayUse(r *http.Request, app string) bool {
+	got, err := s.lookup(r)
+	return err == nil && MayApp(got.role, got.perm, app)
+}
+
 // Visitor is the visitor's address; when coming in through the local reverse proxy (remote access), it takes the address the proxy forwards.
 func Visitor(r *http.Request) string { return visitor(r) }
 

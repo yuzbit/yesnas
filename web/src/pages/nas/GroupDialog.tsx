@@ -6,7 +6,7 @@ import { Field, Input, Select } from '../../components/form'
 import { ICON } from '../../components/icons'
 import { Dialog } from '../../components/overlay'
 import { DialogActions, Tabs } from '../../components/ui'
-import { full, NO_ACCESS, type Access } from '../../api/access'
+import { full, NO_ACCESS, useFeatures, type Access } from '../../api/access'
 import { cn } from '../../lib/cn'
 import { isEn, t } from '../../lib/i18n'
 import { PersonPick } from './People'
@@ -20,6 +20,7 @@ export function GroupDialog({ s, group, onClose }: { s: Sharing; group: Group | 
   const sh = s.shares
   const [f, setF] = useState({ name: '', desc: '', members: [] as number[], perms: {} as Perms, perm: NO_ACCESS as Access })
   const [tried, setTried] = useState(false)
+  const features = useFeatures()
   const [tab, setTab] = useState<'members' | 'shares' | 'features' | 'data' | 'safety'>('members')
   const [busy, setBusy] = useState(false)
   const isNew = group === 'new'
@@ -94,7 +95,7 @@ export function GroupDialog({ s, group, onClose }: { s: Sharing; group: Group | 
               ...(g?.builtin
                 ? []
                 : [
-                    { id: 'features' as const, name: t`Features`, count: Object.values(f.perm.apps).filter((v) => (v ?? 0) > 0).length || undefined },
+                    { id: 'features' as const, name: t`Features`, count: features.filter((x) => (f.perm.apps[x.id] ?? 0) > 0).length || undefined },
                     { id: 'data' as const, name: t`Folders`, count: f.perm.data?.length || undefined },
                     { id: 'safety' as const, name: t`Security` },
                   ]),

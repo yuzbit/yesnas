@@ -14,12 +14,12 @@ func TestTellUser(t *testing.T) {
 	s := &Service{}
 	s.set([]App{{ID: "photos", Name: "Photos", Upstream: app.URL}})
 	for _, c := range []struct {
-		user func(*http.Request) (int64, bool)
+		user func(*http.Request, string) (int64, bool)
 		want string
 	}{
-		{func(*http.Request) (int64, bool) { return 2, true }, "2"},
-		{func(*http.Request) (int64, bool) { return 0, true }, "0"},
-		{func(*http.Request) (int64, bool) { return 0, false }, ""},
+		{func(*http.Request, string) (int64, bool) { return 2, true }, "2"},
+		{func(*http.Request, string) (int64, bool) { return 0, true }, "0"},
+		{func(*http.Request, string) (int64, bool) { return 0, false }, ""},
 		{nil, ""},
 	} {
 		s.User, got = c.user, nil

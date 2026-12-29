@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { appById } from '../../lib/apps'
-import { FEATURES, LEVEL_NAME, type Access, type Feature, type Folder, type Own } from '../../api/access'
+import { isApp, LEVEL_NAME, useFeatures, type Access, type Feature, type Folder, type Own } from '../../api/access'
 import { Place } from '../../api/place'
 import { sharing } from '../../api/sharing'
 import { Icon } from '../../components/Icon'
@@ -18,9 +18,9 @@ import { isEn, t } from '../../lib/i18n'
 // Files are only read-only or read-write; web and SSH are the same
 const FILE_RIGHT = [t`Files is set to No access in Features, so these folders can't be used yet`, t`View-only in Files and over SSH`, '', t`Can upload, edit and delete in Files and over SSH`]
 
-const levelName = (_: Feature, l: number) => LEVEL_NAME[l]
+const levelName = (f: Feature, l: number) => (isApp(f) && l > 0 ? t`Can use` : LEVEL_NAME[l])
 // All are none, read-only, read-write; overview has nothing to change, and the terminal can operate the system directly, so it has no read-only
-const LEVELS: Partial<Record<Feature, number[]>> = { home: [0, 1], terminal: [0, 3] }
+const LEVELS: Partial<Record<Feature, number[]>> = { home: [0, 1], terminal: [0, 3], photos: [0, 3], downloads: [0, 3] }
 // These reach much further than their names suggest. Apps can't escalate to root, but can still run any program on the network
 const REACH: Partial<Record<Feature, string>> = {
   terminal: t`Can take full control of the NAS`,
@@ -30,6 +30,7 @@ const REACH: Partial<Record<Feature, string>> = {
 
 /** Feature permissions: the level chosen for each feature */
 export function FeatureEditor({ value, onChange, from, admin }: { value: Own; onChange: (v: Own) => void; from?: Access; admin?: boolean }) {
+  const features = useFeatures()
   if (admin) return <p className="py-6 text-center text-[13px] text-sub">{t`Admins can use all features.`}</p>
   const set = (f: Feature, v: string) => {
     const apps = { ...value.apps }
@@ -39,7 +40,7 @@ export function FeatureEditor({ value, onChange, from, admin }: { value: Own; on
   }
   return (
     <div>
-      {FEATURES.map((f) => {
+      {features.map((f) => {
         const own = value.apps?.[f.id]
         const got = from?.apps[f.id] ?? 0
         const levels = LEVELS[f.id] ?? [0, 1, 3]
@@ -78,6 +79,8 @@ export function FeatureEditor({ value, onChange, from, admin }: { value: Own; on
 const FEATURE_ICON: Record<Feature, string> = {
   home: ICON.grid,
   files: appById('files').icon,
+  photos: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 16l4.5-4.5 4 4 2.5-2.5L20 18M15.5 9.5h.01',
+  downloads: 'M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14',
   storage: appById('nas').icon,
   apps: appById('docker').icon,
   vm: appById('vm').icon,
