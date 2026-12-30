@@ -138,6 +138,9 @@ func (s *Service) Run(ctx context.Context) error {
 		wait = nearby
 		for _, far := range []bool{false, true} { // network storage is slow, so it goes last
 			s.scan(ctx, far)
+			if !far {
+				s.date(ctx)
+			}
 			s.read(ctx)
 		}
 	}
@@ -336,7 +339,7 @@ func (b *batch) save(ctx context.Context, db *sql.DB) error {
 	}
 	_, err := db.ExecContext(ctx, `INSERT INTO search (path, name, dir, size, mtime, todo)
 		SELECT * FROM unnest($1::text[], $2::text[], $3::bool[], $4::bigint[], $5::bigint[], $6::smallint[])
-		ON CONFLICT (path) DO UPDATE SET dir = excluded.dir, size = excluded.size, mtime = excluded.mtime, todo = excluded.todo, body = '', norm = '', vec = NULL`,
+		ON CONFLICT (path) DO UPDATE SET dir = excluded.dir, size = excluded.size, mtime = excluded.mtime, todo = excluded.todo, added = NULL, taken = NULL, body = '', norm = '', vec = NULL`,
 		pq.Array(b.path), pq.Array(b.name), pq.Array(b.dir), pq.Array(b.size), pq.Array(b.mtime), pq.Array(b.todo))
 	*b = batch{}
 	return err

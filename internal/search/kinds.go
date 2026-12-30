@@ -28,6 +28,7 @@ type Amount struct {
 type kept struct {
 	path, root, kind string
 	size, mtime      int64
+	added, taken     int64 // 0 when not known
 }
 
 // other is every kind without a card of its own in the app.
@@ -46,7 +47,7 @@ func broad(kind string) string {
 func (s *Service) local(ctx context.Context, kind string, dirs []string, each func(kept)) error {
 	places := slices.DeleteFunc(s.places(), func(p files.Place) bool { return p.Kind == "home" })
 	slices.SortFunc(places, func(a, b files.Place) int { return cmp.Compare(len(b.Path), len(a.Path)) })
-	q, args := `SELECT path, size, mtime FROM search WHERE NOT dir`, []any{}
+	q, args := `SELECT path, size, mtime, COALESCE(added, 0), COALESCE(taken, 0) FROM search WHERE NOT dir`, []any{}
 	if kind != "" && kind != other {
 		q, args = q+` AND name ~ $1`, []any{files.KindPattern(kind)}
 	}
@@ -67,7 +68,7 @@ func (s *Service) local(ctx context.Context, kind string, dirs []string, each fu
 	seen := map[string]string{} // folder → the storage it is on; empty when it is not local or may not be seen
 	for rows.Next() {
 		var f kept
-		if err := rows.Scan(&f.path, &f.size, &f.mtime); err != nil {
+		if err := rows.Scan(&f.path, &f.size, &f.mtime, &f.added, &f.taken); err != nil {
 			return err
 		}
 		dir := filepath.Dir(f.path)
@@ -126,7 +127,12 @@ type Found struct {
 	Name     string `json:"name"`
 	Size     int64  `json:"size"`
 	Modified int64  `json:"modified"`
+	Added    int64  `json:"added,omitempty"`
+	Taken    int64  `json:"taken,omitempty"`
 }
+
+// orders is what the list can be sorted by; apps show only what the NAS they talk to knows.
+var orders = []string{"name", "date", "size", "added", "taken"}
 
 // Format is a file extension and how many files have it.
 type Format struct {
@@ -180,6 +186,10 @@ func (s *Service) listed(w http.ResponseWriter, r *http.Request) {
 			n = cmp.Compare(strings.ToLower(filepath.Base(a.path)), strings.ToLower(filepath.Base(b.path)))
 		case "date":
 			n = cmp.Compare(a.mtime, b.mtime)
+		case "added":
+			n = cmp.Compare(cmp.Or(a.added, a.mtime), cmp.Or(b.added, b.mtime))
+		case "taken":
+			n = cmp.Compare(cmp.Or(a.taken, a.mtime), cmp.Or(b.taken, b.mtime))
 		default:
 			n = cmp.Compare(a.size, b.size)
 		}
@@ -189,7 +199,7 @@ func (s *Service) listed(w http.ResponseWriter, r *http.Request) {
 	items := []Found{}
 	for _, f := range match[from:min(from+per, len(match))] {
 		if _, err := os.Lstat(f.path); err == nil { // the rest was just deleted or moved
-			items = append(items, Found{f.path, filepath.Base(f.path), f.size, f.mtime})
+			items = append(items, Found{f.path, filepath.Base(f.path), f.size, f.mtime, f.added, f.taken})
 		}
 	}
 	types := []Format{}
@@ -199,7 +209,7 @@ func (s *Service) listed(w http.ResponseWriter, r *http.Request) {
 	slices.SortFunc(types, func(a, b Format) int {
 		return cmp.Or(cmp.Compare(b.Files, a.Files), cmp.Compare(a.Ext, b.Ext))
 	})
-	httpx.JSON(w, map[string]any{"total": len(match), "bytes": total, "per": per, "formats": types, "items": items})
+	httpx.JSON(w, map[string]any{"total": len(match), "bytes": total, "per": per, "sorts": orders, "formats": types, "items": items})
 }
 
 func failed(w http.ResponseWriter, r *http.Request, err error) {
