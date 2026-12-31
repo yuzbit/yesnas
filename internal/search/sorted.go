@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -80,6 +81,7 @@ var sorts = func() []sort {
 		{id: "job", group: "work", en: `offer letter|offer of employment|employment (?:agreement|contract|verification)`},
 		{id: "school", group: "work", en: `transcript|diploma|syllabus|certificate of completion|homework|thesis`},
 		{id: "project", group: "work", en: `meeting (?:minutes|notes)|project (?:plan|proposal|report)`},
+		{id: "contract", group: "deal", ends: true, en: `contracts?|agreements?|memorandum of understanding|terms of service|statement of work|nda`},
 	}
 	for i := range list {
 		list[i].name = either(zhSorts[list[i].id], `\b(?:`+list[i].en+`)\b`)
@@ -97,6 +99,7 @@ var signs = func() map[string]*regexp.Regexp {
 		"money":  `subtotal|sub total|total|qty|quantity|amount due|sales tax|order (?:number|no)|bill to|visa ending|card ending`,
 		"bank":   `account number|(?:beginning|ending|opening|closing) balance|withheld|taxable|employer identification|irs|routing number|statement period`,
 		"health": `patient|physician|doctor|diagnosis|dose|dosage|hospital|clinic|specimen|reference range|refills?`,
+		"deal":   `party [ab]|parties|hereinafter|whereas|governing law|in witness whereof|effective date|confidential|breach|obligations`,
 		"work":   `experience|education|skills|employer|employee|gross pay|net pay|gpa|credits|semester|university|agenda|milestones?`,
 	} {
 		out[id] = either(zhSigns[id], `\b(?:`+en+`)\b`)
@@ -111,6 +114,9 @@ const (
 	good    = 3.5
 	longest = 5000 // of the text on a card or in a passport, in bytes
 )
+
+// these are contracts too, but belong with what they are about
+var about = map[string]bool{"lease": true, "property": true, "job": true, "autocover": true, "healthcover": true, "homecover": true, "insurance": true}
 
 var cards = map[string]bool{"visa": true, "passport": true, "license": true, "permit": true, "idcard": true}
 
@@ -153,6 +159,12 @@ func sortOut(path, body string, picture bool) Paper {
 		// a long text without it in the name only talks about the card or booklet
 		if n += extra[k.group]; cards[k.id] && len(text) > longest && !k.name.MatchString(name) {
 			n -= 3
+		}
+		if k.id == "contract" {
+			named := k.name.MatchString(name)
+			if !named && extra[k.group] == 0 || about[best.id] && most >= fair && (!named || best.name.MatchString(name)) {
+				continue
+			}
 		}
 		switch {
 		case n > most, n == most && k.group == "money" && best.group == k.group && from < first: // an invoice that mentions a warranty
@@ -207,9 +219,10 @@ func (s *Service) sorted(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 	defer cancel()
 	out := struct {
-		List []Paper `json:"list"`
-		Left int     `json:"left"` // documents not read yet
-	}{List: []Paper{}}
+		List   []Paper  `json:"list"`
+		Left   int      `json:"left"`   // documents not read yet
+		Groups []string `json:"groups"` // what documents can be sorted into
+	}{List: []Paper{}, Groups: slices.Sorted(maps.Keys(signs))}
 	fail := func(err error) {
 		if r.Context().Err() == nil {
 			slog.Warn("search sorted", "err", err)
